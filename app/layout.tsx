@@ -1,9 +1,14 @@
-import type { Metadata } from "next";
-import "./globals.css";
+import type { Metadata } from 'next';
+import './globals.css';
+import { PlayerProvider } from '../lib/PlayerContext';
 
 export const metadata: Metadata = {
-  title: "DPR Music",
-  description: "High-performance music streaming",
+  title: 'DPR Music',
+  description: 'Hi-Fi Music Streaming & Offline Playback',
+  icons: {
+    icon: '/dpr_logo.png',
+    apple: '/dpr_logo.png',
+  },
 };
 
 export default function RootLayout({
@@ -13,8 +18,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="antialiased">
-        {children}
+      <body className="antialiased bg-black text-white selection:bg-emerald-500 selection:text-black">
+        <PlayerProvider>
+          {children}
+        </PlayerProvider>
       </body>
     </html>
   );

@@ -1,8 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Replace '192.168.0.108' with your computer's actual IPv4 address
-  allowedDevOrigins: ['192.168.0.108'], 
+  // Allow dev origins from environment variable if configured
+  allowedDevOrigins: process.env.ALLOWED_DEV_ORIGINS
+    ? process.env.ALLOWED_DEV_ORIGINS.split(',').map((s) => s.trim())
+    : undefined,
   output: 'export',
   // Required for static image loading and deployment
   images: {

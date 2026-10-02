@@ -1,32 +1,176 @@
 'use client';
-import { Heart, PlusCircle, Play } from 'lucide-react';
 
-export default function SongCard({ track, isLiked, onPlay, onLike, onQueue }: any) {
+import React, { useState, useEffect } from 'react';
+import { Play, Pause, Heart, Download, CheckCircle2, Plus, Loader2 } from 'lucide-react';
+import { NormalizedSong } from '../../lib/types';
+import { usePlayer } from '../../lib/PlayerContext';
+import { downloadSong, isSongDownloaded } from '../../lib/offlineStorage';
+
+interface SongCardProps {
+  track: NormalizedSong;
+  isLiked?: boolean;
+  onLike?: () => void;
+  onAddToPlaylist?: () => void;
+  allTracks?: NormalizedSong[];
+}
+
+export default function SongCard({
+  track,
+  isLiked = false,
+  onLike,
+  onAddToPlaylist,
+  allTracks,
+}: SongCardProps) {
+  const { currentSong, isPlaying, playSong, togglePlay, showToast } = usePlayer();
+  const [isDownloaded, setIsDownloaded] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    isSongDownloaded(track.id).then((saved) => {
+      if (active) setIsDownloaded(saved);
+    });
+    return () => {
+      active = false;
+    };
+  }, [track.id]);
+
+  const isCurrentPlaying = currentSong?.id === track.id;
+
+  const handlePlayClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isCurrentPlaying) {
+      togglePlay();
+    } else {
+      playSong(track, allTracks);
+    }
+  };
+
+  const handleDownloadClick = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isDownloading || isDownloaded) return;
+    setIsDownloading(true);
+    await downloadSong(track);
+    setIsDownloaded(true);
+    setIsDownloading(false);
+    showToast(`Saved "${track.title}" to offline downloads!`);
+  };
+
   return (
-    <div className="group relative bg-zinc-900 p-4 rounded-xl hover:bg-zinc-800 transition">
-      <div className="relative aspect-square mb-3 overflow-hidden rounded-lg">
-        {/* CHANGED: track.image is now a direct string */}
-        <img src={track.image} className="object-cover w-full h-full" alt={track.name} />
-        
-        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-          <button onClick={onPlay} className="bg-green-500 p-3 rounded-full text-black">
-             <Play fill="black" size={20}/>
+    <div
+      onClick={handlePlayClick}
+      className={`group relative flex flex-col p-3 rounded-3xl transition-all duration-300 cursor-pointer shadow-lg active:scale-[0.98] ${
+        isCurrentPlaying
+          ? 'bg-[#181836] border-2 border-[#4ce3e5] shadow-[0_0_20px_rgba(76,227,229,0.25)]'
+          : 'bg-[#14142a]/80 hover:bg-[#1a1a36] border border-white/5 hover:border-[#4ce3e5]/40'
+      }`}
+    >
+      {/* Artwork Container */}
+      <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-zinc-800 shadow-md">
+        <img
+          src={track.image || '/placeholder.png'}
+          alt={track.title}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+        />
+
+        {/* Overlay gradient on hover with Electric Cyan Play button */}
+        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+          <button
+            onClick={handlePlayClick}
+            className="w-12 h-12 rounded-full bg-[#4ce3e5] hover:bg-[#38ccd0] text-black flex items-center justify-center shadow-xl shadow-cyan-400/40 transform translate-y-2 group-hover:translate-y-0 transition-all duration-300"
+          >
+            {isCurrentPlaying && isPlaying ? (
+              <Pause size={22} fill="black" />
+            ) : (
+              <Play size={22} fill="black" className="ml-0.5" />
+            )}
           </button>
         </div>
-        <div className="absolute top-2 right-2 flex gap-2 opacity-0 group-hover:opacity-100 transition">
-          <Heart 
-            className={`cursor-pointer ${isLiked ? "fill-green-500 text-green-500" : "text-white"}`} 
-            onClick={(e) => { e.stopPropagation(); onLike(); }} 
-          />
-          <PlusCircle 
-            className="text-white cursor-pointer" 
-            onClick={(e) => { e.stopPropagation(); onQueue(); }} 
-          />
+
+        {/* Offline Badge */}
+        {isDownloaded && (
+          <div
+            className="absolute top-2 left-2 p-1 rounded-full bg-[#4ce3e5] text-black shadow"
+            title="Downloaded for Offline"
+          >
+            <CheckCircle2 size={12} strokeWidth={3} />
+          </div>
+        )}
+
+        {/* Playing Soundwave Equalizer Overlay */}
+        {isCurrentPlaying && isPlaying && (
+          <div className="absolute bottom-2 right-2 flex items-end gap-0.5 bg-black/60 backdrop-blur-md px-2 py-1 rounded-full">
+            <span className="w-0.5 bg-[#4ce3e5] rounded-full animate-soundwave-1" />
+            <span className="w-0.5 bg-[#4ce3e5] rounded-full animate-soundwave-2" />
+            <span className="w-0.5 bg-[#4ce3e5] rounded-full animate-soundwave-3" />
+          </div>
+        )}
+
+        {/* Quick Actions (Like & Add to Playlist) */}
+        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          {onAddToPlaylist && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddToPlaylist();
+              }}
+              className="p-1.5 rounded-full bg-black/60 hover:bg-[#4ce3e5] hover:text-black text-white backdrop-blur-md transition shadow"
+              title="Add to Playlist"
+            >
+              <Plus size={14} />
+            </button>
+          )}
+
+          {onLike && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onLike();
+              }}
+              className={`p-1.5 rounded-full bg-black/60 backdrop-blur-md transition shadow ${
+                isLiked ? 'text-[#4ce3e5]' : 'text-white hover:text-[#4ce3e5]'
+              }`}
+              title={isLiked ? 'Unlike' : 'Like'}
+            >
+              <Heart size={14} fill={isLiked ? 'currentColor' : 'none'} />
+            </button>
+          )}
         </div>
       </div>
-      <p className="text-white font-bold truncate text-sm">{track.name}</p>
-      {/* CHANGED: track.artist is the new key from api.ts */}
-      <p className="text-zinc-500 truncate text-xs">{track.artist}</p>
+
+      {/* Info & Bottom Bar */}
+      <div className="mt-2.5 flex items-start justify-between gap-1">
+        <div className="overflow-hidden min-w-0 flex-1">
+          <p
+            className={`font-bold text-xs md:text-sm truncate transition-colors ${
+              isCurrentPlaying ? 'text-[#4ce3e5]' : 'text-white group-hover:text-[#4ce3e5]'
+            }`}
+          >
+            {track.title}
+          </p>
+          <p className="text-zinc-400 text-[11px] truncate mt-0.5">{track.artist}</p>
+        </div>
+
+        {/* Download action button */}
+        <button
+          onClick={handleDownloadClick}
+          disabled={isDownloading || isDownloaded}
+          className={`p-1 rounded-full shrink-0 transition ${
+            isDownloaded
+              ? 'text-[#4ce3e5]'
+              : 'text-zinc-500 hover:text-[#4ce3e5] opacity-0 group-hover:opacity-100'
+          }`}
+          title={isDownloaded ? 'Downloaded' : 'Download for offline'}
+        >
+          {isDownloading ? (
+            <Loader2 size={15} className="animate-spin text-[#4ce3e5]" />
+          ) : isDownloaded ? (
+            <CheckCircle2 size={15} />
+          ) : (
+            <Download size={15} />
+          )}
+        </button>
+      </div>
     </div>
   );
 }

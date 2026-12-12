@@ -439,44 +439,220 @@ export interface SpotifyResolveResult {
   };
 }
 
+export function parseSpotifyUrl(
+  url: string
+): { type: 'playlist' | 'album' | 'track'; id: string } | null {
+  const m = url
+    .trim()
+    .match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(playlist|album|track)\/([A-Za-z0-9]+)/i);
+  if (!m) return null;
+  return { type: m[1].toLowerCase() as 'playlist' | 'album' | 'track', id: m[2] };
+}
+
+// Shape of the (undocumented) JSON Spotify embeds in its public embed pages. Everything is optional on purpose.
+interface SpotifyEmbedEntity {
+  title?: string;
+  name?: string;
+  duration?: number;
+  artists?: { name?: string }[];
+  coverArt?: { sources?: { url?: string }[] };
+  visualIdentity?: { image?: { url?: string }[] };
+  trackList?: { title?: string; subtitle?: string; duration?: number }[];
+}
+
+const BROWSER_UA =
+  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
+
+/** GET a page as text: native HTTP on the APK (no CORS), direct fetch then a CORS proxy on the web. */
+async function fetchPageText(url: string): Promise<string> {
+  if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.get({
+      url,
+      headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml' },
+      responseType: 'text',
+    });
+    return typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
+  }
+
+  try {
+    const res = await fetch(url, { headers: { Accept: 'text/html' } });
+    if (res.ok) return await res.text();
+  } catch {}
+
+  const proxied = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`);
+  return await proxied.text();
+}
+
+const SPOTIFY_PRIVATE_MESSAGE =
+  "Spotify didn't share any tracks for this link. The playlist is probably private or empty. " +
+  'In Spotify tap "..." > "Make public" and try again, or use the Paste Tracks tab.';
+
+/**
+ * Resolves a public Spotify playlist/album/track link into a list of {title, artist, duration}.
+ * Runs entirely on-device via Spotify's public embed page, so no backend server is needed.
+ */
 export async function resolveSpotifyLink(url: string): Promise<SpotifyResolveResult> {
+  const parsed = parseSpotifyUrl(url);
+  if (!parsed) {
+    return { success: false, message: 'That does not look like a Spotify playlist, album or track link.' };
+  }
+
+  try {
+    const html = await fetchPageText(`https://open.spotify.com/embed/${parsed.type}/${parsed.id}`);
+    const nextData = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!nextData) {
+      return { success: false, isPrivate: true, message: SPOTIFY_PRIVATE_MESSAGE };
+    }
+
+    const entity: SpotifyEmbedEntity | undefined = JSON.parse(nextData[1])?.props?.pageProps?.state?.data?.entity;
+    if (!entity) {
+      return { success: false, isPrivate: true, message: SPOTIFY_PRIVATE_MESSAGE };
+    }
+
+    let tracks: { title: string; artist: string; duration?: number }[] = [];
+    if (Array.isArray(entity.trackList)) {
+      tracks = entity.trackList
+        .filter((t) => Boolean(t.title))
+        .map((t) => ({
+          title: decodeHtmlEntities(t.title || ''),
+          artist: decodeHtmlEntities(t.subtitle || ''),
+          duration: typeof t.duration === 'number' ? Math.round(t.duration / 1000) : undefined,
+        }));
+    } else if (parsed.type === 'track' && (entity.name || entity.title)) {
+      tracks = [
+        {
+          title: decodeHtmlEntities(entity.name || entity.title || ''),
+          artist: (entity.artists || []).map((a) => a.name || '').filter(Boolean).join(', '),
+          duration: typeof entity.duration === 'number' ? Math.round(entity.duration / 1000) : undefined,
+        },
+      ];
+    }
+
+    if (tracks.length === 0) {
+      return { success: false, isPrivate: true, message: SPOTIFY_PRIVATE_MESSAGE };
+    }
+
+    return {
+      success: true,
+      data: {
+        type: parsed.type,
+        id: parsed.id,
+        title: decodeHtmlEntities(entity.title || entity.name || 'Imported Spotify Playlist'),
+        cover: entity.coverArt?.sources?.[0]?.url || entity.visualIdentity?.image?.[0]?.url || '',
+        trackCount: tracks.length,
+        tracks,
+      },
+    };
+  } catch (err: unknown) {
+    console.warn('On-device Spotify resolve failed, trying local dev backend:', err);
+  }
+
+  // Last resort for browser development: a local resolver service
   try {
     const res = await fetch(`${DEFAULT_PRIMARY}/api/spotify/resolve?url=${encodeURIComponent(url.trim())}`);
-    const data = await res.json();
-    return data;
+    return await res.json();
   } catch (err: unknown) {
     const error = err as Error;
     return {
       success: false,
-      message: error.message || 'Failed to connect to playlist resolver service',
+      message: error.message || 'Could not reach Spotify. Check your connection and try again.',
     };
   }
 }
 
-export async function importFromSpotifyTracks(
-  tracks: { title: string; artist: string }[],
-  onProgress?: (completed: number, total: number) => void
-): Promise<NormalizedSong[]> {
-  const results: NormalizedSong[] = [];
-  const seenIds = new Set<string>();
+function matchTokens(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, ' ') // drop "(feat. X)", "[Remastered]" etc.
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
 
-  for (let i = 0; i < tracks.length; i++) {
-    const t = tracks[i];
-    const query = `${t.title} ${t.artist}`.trim();
-    try {
-      const matches = await searchSongs(query, 0, 3);
-      if (matches.length > 0) {
-        const best = matches[0];
-        if (!seenIds.has(best.id)) {
-          seenIds.add(best.id);
-          results.push(best);
-        }
-      }
-    } catch {}
+/** Share of `needles` that also appear in `haystack` (0..1). */
+function tokenOverlap(needles: string[], haystack: string[]): number {
+  if (needles.length === 0) return 0;
+  const set = new Set(haystack);
+  return needles.filter((t) => set.has(t)).length / needles.length;
+}
 
-    onProgress?.(i + 1, tracks.length);
+/** Picks the search result that best matches a Spotify track by title, artist and duration. */
+export function pickBestMatch(
+  track: { title: string; artist: string; duration?: number },
+  candidates: NormalizedSong[]
+): NormalizedSong | null {
+  if (candidates.length === 0) return null;
+
+  const titleTokens = matchTokens(track.title);
+  const artistTokens = matchTokens(track.artist);
+
+  let best = candidates[0];
+  let bestScore = -Infinity;
+
+  for (const c of candidates) {
+    let score = 3 * tokenOverlap(titleTokens, matchTokens(c.title));
+    score += 2 * tokenOverlap(artistTokens, matchTokens(`${c.artist} ${c.artists.join(' ')}`));
+
+    if (track.duration && c.duration) {
+      const diff = Math.abs(track.duration - c.duration);
+      if (diff <= 5) score += 1;
+      else if (diff > 25) score -= 1;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
   }
 
+  return best;
+}
+
+/** Finds a playable match for one Spotify track, or null. */
+export async function matchSpotifyTrack(track: {
+  title: string;
+  artist: string;
+  duration?: number;
+}): Promise<NormalizedSong | null> {
+  try {
+    let candidates = await searchSongs(`${track.title} ${track.artist}`.trim(), 0, 8);
+    if (candidates.length === 0) {
+      candidates = await searchSongs(track.title, 0, 8);
+    }
+    return pickBestMatch(track, candidates);
+  } catch {
+    return null;
+  }
+}
+
+export async function importFromSpotifyTracks(
+  tracks: { title: string; artist: string; duration?: number }[],
+  onProgress?: (completed: number, total: number) => void
+): Promise<NormalizedSong[]> {
+  const matched: (NormalizedSong | null)[] = new Array(tracks.length).fill(null);
+  let completed = 0;
+  let cursor = 0;
+
+  // A few lookups in flight at once keeps big playlists fast without hammering the API
+  const worker = async () => {
+    while (cursor < tracks.length) {
+      const i = cursor++;
+      matched[i] = await matchSpotifyTrack(tracks[i]);
+      completed++;
+      onProgress?.(completed, tracks.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, tracks.length) }, worker));
+
+  // Keep Spotify's order, drop misses and duplicates
+  const seenIds = new Set<string>();
+  const results: NormalizedSong[] = [];
+  for (const song of matched) {
+    if (song && !seenIds.has(song.id)) {
+      seenIds.add(song.id);
+      results.push(song);
+    }
+  }
   return results;
 }
 

@@ -33,6 +33,8 @@ export interface Playlist {
   songIds: string[];
   songs: NormalizedSong[];
   isOffline?: boolean;
+  /** Spotify playlist this one mirrors; enables "Sync from Spotify" */
+  spotifyUrl?: string;
 }
 
 export type PlaybackState = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'error';

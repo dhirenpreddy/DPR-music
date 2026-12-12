@@ -16,6 +16,7 @@ import {
 import {
   importFromSpotifyText,
   importFromSpotifyTracks,
+  parseSpotifyUrl,
   resolveSpotifyLink
 } from '../../lib/api';
 import { savePlaylist, downloadSong } from '../../lib/offlineStorage';
@@ -91,6 +92,7 @@ export default function SpotifyImportModal({
       setImportedSongs(songs);
 
       if (songs.length > 0) {
+        const parsedLink = parseSpotifyUrl(spotifyUrl);
         const newPlaylist: Playlist = {
           id: `playlist_${Date.now()}`,
           name: finalName,
@@ -99,6 +101,11 @@ export default function SpotifyImportModal({
           createdAt: Date.now(),
           songIds: songs.map((s) => s.id),
           songs: songs,
+          // Remember playlist sources so the playlist page can offer "Sync from Spotify"
+          spotifyUrl:
+            parsedLink?.type === 'playlist'
+              ? `https://open.spotify.com/playlist/${parsedLink.id}`
+              : undefined,
         };
 
         await savePlaylist(newPlaylist);

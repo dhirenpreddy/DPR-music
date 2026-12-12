@@ -276,6 +276,67 @@ export async function addSongToPlaylist(playlistId: string, song: NormalizedSong
   return playlist;
 }
 
+/** Add many songs in one read/write. Skips songs already present; returns how many were new. */
+export async function addSongsToPlaylist(
+  playlistId: string,
+  songs: NormalizedSong[]
+): Promise<{ playlist: Playlist | null; added: number }> {
+  const playlists = await getPlaylists();
+  const playlist = playlists.find((p) => p.id === playlistId);
+  if (!playlist) return { playlist: null, added: 0 };
+
+  let added = 0;
+  for (const song of songs) {
+    if (playlist.songIds.includes(song.id)) continue;
+    playlist.songIds.push(song.id);
+    playlist.songs.push(song);
+    added++;
+  }
+
+  if (added > 0) {
+    if (!playlist.coverImage) {
+      const withArt = playlist.songs.find((s) => s.image && s.image !== '/placeholder.png');
+      if (withArt) playlist.coverImage = withArt.image;
+    }
+    await savePlaylist(playlist);
+  }
+
+  return { playlist, added };
+}
+
+// ---------------- SEEDED PLAYLISTS ----------------
+
+export const MY_SPOTIFY_PLAYLIST_ID = 'playlist_spotify_3VcKEMO4Znh9yIKyef9DwR';
+export const MY_SPOTIFY_PLAYLIST_URL = 'https://open.spotify.com/playlist/3VcKEMO4Znh9yIKyef9DwR';
+const SEED_FLAG_KEY = 'dpr_seeded_my_playlist_v1';
+
+/**
+ * Creates the user's "My playlist" (mirroring their Spotify playlist) once.
+ * A flag remembers that it was seeded, so deleting it later is respected.
+ */
+export async function ensureSeedPlaylists(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (localStorage.getItem(SEED_FLAG_KEY) === 'true') return;
+
+    const existing = await getPlaylists();
+    if (!existing.some((p) => p.id === MY_SPOTIFY_PLAYLIST_ID)) {
+      await savePlaylist({
+        id: MY_SPOTIFY_PLAYLIST_ID,
+        name: 'My playlist',
+        description: 'Mirrors your Spotify playlist. Add songs anytime or tap Sync.',
+        createdAt: Date.now(),
+        songIds: [],
+        songs: [],
+        spotifyUrl: MY_SPOTIFY_PLAYLIST_URL,
+      });
+    }
+    localStorage.setItem(SEED_FLAG_KEY, 'true');
+  } catch (err) {
+    console.warn('Seeding default playlists failed:', err);
+  }
+}
+
 export async function removeSongFromPlaylist(playlistId: string, songId: string): Promise<Playlist | null> {
   const playlists = await getPlaylists();
   const playlist = playlists.find((p) => p.id === playlistId);

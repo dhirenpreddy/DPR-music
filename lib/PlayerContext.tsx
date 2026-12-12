@@ -19,6 +19,7 @@ interface PlayerContextType {
   repeatMode: RepeatMode;
   errorToast: string | null;
   isAutoDownload: boolean;
+  recentlyPlayed: NormalizedSong[];
 
   // Actions
   playSong: (song: NormalizedSong, newQueue?: NormalizedSong[]) => void;
@@ -61,7 +62,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [isAutoDownload, setIsAutoDownload] = useState<boolean>(false);
+  const [recentlyPlayed, setRecentlyPlayed] = useState<NormalizedSong[]>([]);
 
+  // Refs let long-lived audio listeners always see the latest values (no stale closures)
+  const currentSongRef = useRef<NormalizedSong | null>(null);
+  const isAutoDownloadRef = useRef(false);
+  const nextRef = useRef<() => void>(() => {});
+  const handleAudioErrorRef = useRef<() => void>(() => {});
+  // True while the user wants audio playing; guards `canplay` auto-resume after an explicit pause
+  const shouldPlayRef = useRef(false);
+  // Incremented per load so a slow offline lookup can't overwrite a newer track
+  const loadTokenRef = useRef(0);
+
+  useEffect(() => {
+    currentSongRef.current = currentSong;
+  }, [currentSong]);
+
+  useEffect(() => {
+    isAutoDownloadRef.current = isAutoDownload;
+  }, [isAutoDownload]);
+
+  // Restore persisted preferences (auto-download, volume, recently played)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -72,6 +93,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Default false
     }
+    try {
+      const savedVolume = parseFloat(localStorage.getItem('dpr_volume') || '');
+      if (!isNaN(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
+        setVolumeState(savedVolume);
+        if (audioRef.current) audioRef.current.volume = savedVolume;
+      }
+    } catch {}
+    try {
+      const rawRecent = localStorage.getItem('dpr_recent_songs');
+      if (rawRecent) {
+        const parsed = JSON.parse(rawRecent);
+        if (Array.isArray(parsed)) setRecentlyPlayed(parsed.slice(0, 20));
+      }
+    } catch {}
   }, []);
 
   const toggleAutoDownload = useCallback(() => {
@@ -104,6 +139,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const audio = new Audio();
     audio.preload = 'auto';
+    // Keep the element's volume in sync with the UI (which starts at 0.8 or the saved value)
+    let initialVolume = 0.8;
+    try {
+      const savedVolume = parseFloat(localStorage.getItem('dpr_volume') || '');
+      if (!isNaN(savedVolume) && savedVolume >= 0 && savedVolume <= 1) initialVolume = savedVolume;
+    } catch {}
+    audio.volume = initialVolume;
     audioRef.current = audio;
 
     const onTimeUpdate = () => setProgress(audio.currentTime);
@@ -113,13 +155,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onWaiting = () => setPlaybackState('buffering');
     const onLoadStart = () => setPlaybackState('loading');
     const onCanPlay = () => {
-      if (audio.paused && playbackState === 'loading') {
+      if (audio.paused && shouldPlayRef.current) {
         audio.play().catch(() => {});
       }
     };
 
     const onError = () => {
-      handleAudioError();
+      handleAudioErrorRef.current();
     };
 
     audio.addEventListener('timeupdate', onTimeUpdate);
@@ -154,6 +196,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (audioRef.current) {
       audioRef.current.volume = clamped;
     }
+    try {
+      localStorage.setItem('dpr_volume', String(clamped));
+    } catch {}
   }, []);
 
   const toggleMute = useCallback(() => {
@@ -173,17 +218,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!audio || !currentSong) return;
 
     if (audio.paused) {
+      shouldPlayRef.current = true;
       audio.play().catch((err) => console.warn('Play error:', err));
     } else {
+      shouldPlayRef.current = false;
       audio.pause();
     }
   }, [currentSong]);
 
   const pause = useCallback(() => {
+    shouldPlayRef.current = false;
     audioRef.current?.pause();
   }, []);
 
   const resume = useCallback(() => {
+    shouldPlayRef.current = true;
     audioRef.current?.play().catch((err) => console.warn('Resume error:', err));
   }, []);
 
@@ -199,10 +248,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const audio = audioRef.current;
     if (!audio) return;
 
+    const token = ++loadTokenRef.current;
     currentQualityAttemptRef.current = 0;
+    shouldPlayRef.current = true;
     setPlaybackState('loading');
     setProgress(0);
     setDuration(song.duration || 0);
+
+    // Track recently played (most recent first, de-duplicated, capped at 20)
+    setRecentlyPlayed((prev) => {
+      const updated = [song, ...prev.filter((s) => s.id !== song.id)].slice(0, 20);
+      try {
+        localStorage.setItem('dpr_recent_songs', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
 
     // Revoke previous object URL if any
     if (objectUrlRef.current) {
@@ -212,6 +272,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     // 1. Check if song exists in offline IndexedDB cache
     const offlineUrl = await getOfflineAudioUrl(song.id);
+
+    // A newer track was requested while we awaited the lookup: drop this one
+    if (token !== loadTokenRef.current) {
+      if (offlineUrl) URL.revokeObjectURL(offlineUrl);
+      return;
+    }
 
     if (offlineUrl) {
       setIsOfflinePlayback(true);
@@ -228,14 +294,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.src = streamUrl;
 
       // Smart Background Auto-Caching (only if user opted into Auto-Download):
-      if (isAutoDownload) {
+      if (isAutoDownloadRef.current) {
         import('./offlineStorage').then(({ downloadSong }) => {
           downloadSong(song).catch(() => {});
         });
       }
     }
-
-
 
     audio.load();
     audio
@@ -279,6 +343,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     loadAndPlayTrack(nextSong);
   }, [queue, queueIndex, repeatMode, pause, loadAndPlayTrack]);
 
+  useEffect(() => {
+    nextRef.current = next;
+  }, [next]);
+
   // Play previous track in queue
   const previous = useCallback(() => {
     if (audioRef.current && audioRef.current.currentTime > 3) {
@@ -295,29 +363,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [queue, queueIndex, repeatMode, seek, loadAndPlayTrack]);
 
   // Audio Error & Quality Degradation fallback
+  // Read through refs so the single long-lived audio 'error' listener never sees stale state
   const handleAudioError = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !currentSong) return;
+    const song = currentSongRef.current;
+    if (!audio || !song) return;
 
-    const availableStreams = currentSong.streamUrls || [];
+    const availableStreams = song.streamUrls || [];
     currentQualityAttemptRef.current += 1;
 
     // Try lower quality stream if available
     if (currentQualityAttemptRef.current < availableStreams.length) {
       const fallbackStream = availableStreams[currentQualityAttemptRef.current];
-      console.warn(`Downgrading quality to ${fallbackStream.quality} for ${currentSong.title}`);
+      console.warn(`Downgrading quality to ${fallbackStream.quality} for ${song.title}`);
       audio.src = fallbackStream.url;
       audio.load();
       audio.play().catch(() => {});
     } else {
       // All quality streams failed, skip to next track with a toast
-      setErrorToast(`Could not play "${currentSong.title}". Skipping...`);
+      setErrorToast(`Could not play "${song.title}". Skipping...`);
       setPlaybackState('error');
       setTimeout(() => {
-        next();
+        nextRef.current();
       }, 1500);
     }
-  }, [currentSong, next]);
+  }, []);
+
+  useEffect(() => {
+    handleAudioErrorRef.current = handleAudioError;
+  }, [handleAudioError]);
 
   // Handle Track Ended event
   useEffect(() => {
@@ -337,19 +411,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => audio.removeEventListener('ended', onEnded);
   }, [repeatMode, next]);
 
-  // Preload next track
+  // Preload next track (the hint is removed when the queue moves on, so <head> doesn't grow forever)
   useEffect(() => {
-    if (queue.length > 0 && queueIndex + 1 < queue.length) {
-      const nextTrack = queue[queueIndex + 1];
-      const preloadUrl = nextTrack.url || nextTrack.streamUrls?.[0]?.url;
-      if (preloadUrl && typeof document !== 'undefined') {
-        const link = document.createElement('link');
-        link.rel = 'prefetch';
-        link.as = 'fetch';
-        link.href = preloadUrl;
-        document.head.appendChild(link);
-      }
-    }
+    if (typeof document === 'undefined') return;
+    if (queue.length === 0 || queueIndex + 1 >= queue.length) return;
+
+    const nextTrack = queue[queueIndex + 1];
+    const preloadUrl = nextTrack.url || nextTrack.streamUrls?.[0]?.url;
+    if (!preloadUrl) return;
+
+    const link = document.createElement('link');
+    link.rel = 'prefetch';
+    link.as = 'fetch';
+    link.href = preloadUrl;
+    document.head.appendChild(link);
+    return () => {
+      link.remove();
+    };
   }, [queue, queueIndex]);
 
   // MediaSession action handlers
@@ -434,12 +512,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setOriginalQueue((prev) => [...prev, song]);
   }, []);
 
-  const removeFromQueue = useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+  const removeFromQueue = useCallback(
+    (index: number) => {
+      // Removing the track that's playing right now would desync the queue, so ignore it
+      if (index === queueIndex || index < 0 || index >= queue.length) return;
+      const removed = queue[index];
+      setQueue((prev) => prev.filter((_, i) => i !== index));
+      setOriginalQueue((prev) => prev.filter((s) => s.id !== removed.id));
+      // Keep pointing at the same song when something before it is removed
+      if (index < queueIndex) setQueueIndex((prev) => prev - 1);
+    },
+    [queue, queueIndex]
+  );
 
   const clearQueue = useCallback(() => {
     setQueue([]);
+    setOriginalQueue([]);
     setQueueIndex(0);
   }, []);
 
@@ -462,6 +550,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         repeatMode,
         errorToast,
         isAutoDownload,
+        recentlyPlayed,
         playSong,
         togglePlay,
         pause,

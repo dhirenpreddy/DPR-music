@@ -11,7 +11,7 @@ import CreatePlaylistModal from './components/CreatePlaylistModal';
 import NowPlayingRightPanel from './components/NowPlayingRightPanel';
 import { searchSongs, searchPlaylists, getOnlinePlaylistById } from '../lib/api';
 
-import { getPlaylists, getAllOfflineSongs } from '../lib/offlineStorage';
+import { getPlaylists, getAllOfflineSongs, ensureSeedPlaylists } from '../lib/offlineStorage';
 import { NormalizedSong, Playlist } from '../lib/types';
 import { usePlayer } from '../lib/PlayerContext';
 import {
@@ -74,7 +74,7 @@ const MADE_FOR_YOU = [
 ];
 
 export default function HomeScreenPage() {
-  const { currentSong, playSong } = usePlayer();
+  const { currentSong, playSong, recentlyPlayed } = usePlayer();
 
   const [activeView, setActiveView] = useState<'home' | 'search' | 'library' | 'offline'>('home');
   const [activeFilter, setActiveFilter] = useState('All');
@@ -106,7 +106,8 @@ export default function HomeScreenPage() {
 
   // Load playlists, offline songs, liked songs, and sidebar preferences on mount
   useEffect(() => {
-    refreshPlaylists();
+    // First launch creates "My playlist" (mirrors the user's Spotify playlist) before the list is read
+    ensureSeedPlaylists().finally(refreshPlaylists);
     refreshOfflineSongs();
     loadLikedSongsFromStorage();
     try {
@@ -496,6 +497,28 @@ export default function HomeScreenPage() {
                       <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
                     </button>
                   </div>
+
+                  {/* SECTION 0: RECENTLY PLAYED (only on the main "All" tab) */}
+                  {activeFilter === 'All' && recentlyPlayed.length > 0 && (
+                    <div className="space-y-3">
+                      <h2 className="text-lg md:text-xl font-extrabold text-white tracking-tight">
+                        Recently played
+                      </h2>
+                      <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
+                        {recentlyPlayed.slice(0, 10).map((track) => (
+                          <div key={track.id} className="w-36 sm:w-40 shrink-0">
+                            <SongCard
+                              track={track}
+                              isLiked={!!likedSongIds[track.id]}
+                              onLike={() => toggleLike(track)}
+                              onAddToPlaylist={() => setSelectedSongForPlaylist(track)}
+                              allTracks={recentlyPlayed}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* SECTION 1: "MADE FOR YOU" (Image 5 & Image 2) */}
                   <div className={`space-y-3 ${activeFilter === 'Made For You' ? 'p-4 rounded-3xl bg-[#14142d]/80 border border-[#4ce3e5]/20 shadow-xl' : ''}`}>

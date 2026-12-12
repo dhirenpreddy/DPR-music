@@ -16,9 +16,12 @@ import {
   Plus,
   Heart,
   Sparkles,
+  RefreshCw,
+  X,
 } from 'lucide-react';
 import { Playlist, NormalizedSong } from '../../lib/types';
 import { usePlayer } from '../../lib/PlayerContext';
+import { importFromSpotifyTracks, resolveSpotifyLink } from '../../lib/api';
 import {
   downloadSong,
   isSongDownloaded,
@@ -26,8 +29,11 @@ import {
   deletePlaylist,
   savePlaylist,
   getPlaylists,
+  addSongToPlaylist,
+  addSongsToPlaylist,
 } from '../../lib/offlineStorage';
 import DeleteConfirmModal from './DeleteConfirmModal';
+import AddSongsModal from './AddSongsModal';
 
 interface PlaylistViewProps {
   playlist: Playlist;
@@ -50,8 +56,63 @@ export default function PlaylistView({
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isSavedInLibrary, setIsSavedInLibrary] = useState(false);
+  const [isAddSongsOpen, setIsAddSongsOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
 
   const songs = playlist.songs || [];
+  // "Liked Songs" is a virtual list driven by the heart button, so it can't be edited here
+  const canEditSongs = playlist.id !== 'liked_songs';
+
+  // Adding to a curated/online playlist first keeps a copy in the library so the change persists
+  const ensureSavedInLibrary = async () => {
+    if (isSavedInLibrary) return;
+    await savePlaylist({
+      ...playlist,
+      createdAt: Date.now(),
+      songIds: (playlist.songs || []).map((s) => s.id),
+    });
+    setIsSavedInLibrary(true);
+  };
+
+  const handleAddSong = async (song: NormalizedSong) => {
+    await ensureSavedInLibrary();
+    await addSongToPlaylist(playlist.id, song);
+    onPlaylistUpdated();
+    showToast(`Added "${song.title}" to ${playlist.name}`);
+  };
+
+  const handleSyncFromSpotify = async () => {
+    if (!playlist.spotifyUrl || isSyncing) return;
+    setIsSyncing(true);
+    showToast('Checking Spotify for new songs...');
+    try {
+      const result = await resolveSpotifyLink(playlist.spotifyUrl);
+      if (!result.success || !result.data) {
+        showToast(result.message || 'Could not read the Spotify playlist.');
+        return;
+      }
+
+      // Only look up tracks we don't already have, so re-syncing is quick
+      const matched = await importFromSpotifyTracks(result.data.tracks);
+      const existing = new Set(playlist.songIds || []);
+      const fresh = matched.filter((s) => !existing.has(s.id));
+
+      if (fresh.length === 0) {
+        showToast('Already up to date with Spotify');
+        return;
+      }
+
+      await ensureSavedInLibrary();
+      const { added } = await addSongsToPlaylist(playlist.id, fresh);
+      onPlaylistUpdated();
+      showToast(`Added ${added} new song${added === 1 ? '' : 's'} from Spotify`);
+    } catch (err) {
+      console.error('Spotify sync failed:', err);
+      showToast('Sync failed. Check your connection and try again.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   // Check offline status and library status for playlist
   useEffect(() => {
@@ -172,7 +233,31 @@ export default function PlaylistView({
           </div>
 
           {/* Action Row matching Image 4 */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Add songs */}
+            {canEditSongs && (
+              <button
+                onClick={() => setIsAddSongsOpen(true)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1b1b38] hover:bg-[#25254a] text-zinc-200 hover:text-white text-xs font-bold transition active:scale-95"
+                title="Add songs to this playlist"
+              >
+                <Plus size={16} className="text-[#4ce3e5]" />
+                Add songs
+              </button>
+            )}
+
+            {/* Sync with the Spotify playlist this one mirrors */}
+            {playlist.spotifyUrl && (
+              <button
+                onClick={handleSyncFromSpotify}
+                disabled={isSyncing}
+                className="p-3 rounded-full bg-[#1b1b38] hover:bg-[#25254a] text-zinc-300 hover:text-white transition active:scale-90 disabled:opacity-60"
+                title="Sync from Spotify"
+              >
+                <RefreshCw size={20} className={isSyncing ? 'animate-spin text-[#4ce3e5]' : ''} />
+              </button>
+            )}
+
             {/* Shuffle */}
             <button
               onClick={handleShufflePlay}
@@ -248,6 +333,15 @@ export default function PlaylistView({
               <ListMusic size={40} className="mx-auto mb-2 text-[#4ce3e5] opacity-50" />
               <p className="font-semibold text-white">This playlist has no songs yet</p>
               <p className="text-xs text-zinc-400 mt-1">Search for songs and add them here</p>
+              {canEditSongs && (
+                <button
+                  onClick={() => setIsAddSongsOpen(true)}
+                  className="mt-4 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#4ce3e5] hover:bg-[#38ccd0] text-black text-xs font-bold shadow-lg shadow-cyan-400/25 transition active:scale-95"
+                >
+                  <Plus size={16} />
+                  Add songs
+                </button>
+              )}
             </div>
           )
         ) : (
@@ -311,6 +405,20 @@ export default function PlaylistView({
                     </button>
                   )}
 
+                  {/* Remove from this playlist (only for playlists saved in your library) */}
+                  {canEditSongs && isSavedInLibrary && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveTrack(song.id);
+                      }}
+                      className="p-1.5 text-zinc-500 hover:text-red-400 transition opacity-0 group-hover:opacity-100"
+                      title="Remove from playlist"
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
+
                   {/* Like Button */}
                   {onToggleLike && isLiked && (
                     <button
@@ -342,6 +450,15 @@ export default function PlaylistView({
           })
         )}
       </div>
+
+      {isAddSongsOpen && (
+        <AddSongsModal
+          playlistName={playlist.name}
+          existingSongIds={playlist.songIds || []}
+          onClose={() => setIsAddSongsOpen(false)}
+          onAddSong={handleAddSong}
+        />
+      )}
 
       <DeleteConfirmModal
         isOpen={isDeleteModalOpen}

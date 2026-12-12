@@ -27,6 +27,9 @@ import {
   Music2,
   ChevronRight,
   Flame,
+  Home,
+  Library,
+  Plus,
 } from 'lucide-react';
 
 // Curated Made For You Gradients (Image 5 & Image 2)
@@ -356,86 +359,117 @@ export default function HomeScreenPage() {
   };
 
   return (
-    <div className="flex h-screen bg-[#0b0b1c] overflow-hidden text-white font-sans selection:bg-[#4ce3e5] selection:text-black">
-      {/* 1. Left Sidebar (Collapsible & Resizable) */}
-      <Sidebar
-        activeView={activeView}
-        setView={(v) => {
-          setSelectedPlaylist(null);
-          setActiveView(v as any);
-        }}
-        playlists={playlists}
-        onOpenImportSpotify={() => setIsSpotifyModalOpen(true)}
-        onOpenCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
-        onSelectPlaylist={(p) => setSelectedPlaylist(p)}
-        onSelectQuickBrowse={(genre) => {
-          setSelectedPlaylist(null);
-          setActiveView('home');
-          if (genre.includes('Telugu')) setActiveFilter('Telugu');
-          else if (genre.includes('Hindi')) setActiveFilter('Hindi');
-          else if (genre.includes('Kannada')) setActiveFilter('Kannada');
-          else setActiveFilter('All');
-        }}
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={toggleSidebarCollapse}
-        width={sidebarWidth}
-        onWidthChange={handleSidebarWidthChange}
-      />
+    <div className="flex flex-col h-screen overflow-hidden text-white font-sans selection:bg-[#1ed760] selection:text-black">
+      {/* 1. Top Floating Spatial Navigation & Search Bar (Image 1 style) */}
+      <header className="w-full max-w-6xl mx-auto px-4 pt-4 pb-3 flex items-center justify-between gap-3 shrink-0 z-30">
+        {/* Left: Brand / Home */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            onClick={() => {
+              setSelectedPlaylist(null);
+              setActiveView('home');
+            }}
+            className={`w-10 h-10 rounded-full glass-pill flex items-center justify-center transition hover:scale-105 active:scale-95 ${
+              activeView === 'home' && !selectedPlaylist ? 'bg-white/25 text-white' : 'text-white/75 hover:text-white'
+            }`}
+            title="Home"
+          >
+            <Home size={18} />
+          </button>
+          <img
+            src="/dpr_logo.png"
+            alt="DPR Music"
+            onClick={() => {
+              setSelectedPlaylist(null);
+              setActiveView('home');
+            }}
+            className="hidden sm:block w-9 h-9 rounded-full object-cover border border-white/15 shadow-lg cursor-pointer"
+          />
+        </div>
 
-      {/* 2. Middle Main Content Area + Docked Audio Player */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen relative overflow-hidden">
-        {/* Scrollable Center Area */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8 pb-32 md:pb-6">
-          {/* Top Search Bar & User Profile Row (Image 5 & Image 2) */}
-          <div className="flex items-center justify-between gap-3 md:gap-4 mb-6">
-            {/* Mobile Brand Logo */}
-            <div className="md:hidden flex items-center shrink-0">
-              <img
-                src="/dpr_logo.png"
-                alt="DPR Music"
-                className="w-9 h-9 rounded-2xl object-cover shadow-lg border border-white/10"
-              />
-            </div>
+        {/* Center: Glass Search Capsule */}
+        <div className="relative flex-1 max-w-md">
+          <SearchIcon
+            size={17}
+            className="absolute left-4 top-1/2 -translate-y-1/2 text-white/65 pointer-events-none"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onFocus={() => {
+              setSelectedPlaylist(null);
+              if (activeView !== 'search') setActiveView('search');
+            }}
+            onChange={(e) => {
+              setSelectedPlaylist(null);
+              if (activeView !== 'search') setActiveView('search');
+              setSearchQuery(e.target.value);
+            }}
+            placeholder="What you want to play?"
+            className="w-full rounded-full glass-pill pl-11 pr-4 py-2.5 text-xs md:text-sm text-white placeholder-white/55 focus:border-white/40 focus:outline-none transition"
+          />
+        </div>
 
-            {/* Search Capsule Input */}
-            <div className="relative flex-1 max-w-xl">
-              <SearchIcon
-                size={18}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onFocus={() => {
-                  if (activeView !== 'search') setActiveView('search');
-                }}
-                onChange={(e) => {
-                  if (activeView !== 'search') setActiveView('search');
-                  setSearchQuery(e.target.value);
-                }}
-                placeholder="Search songs, albums, artists..."
-                className="w-full rounded-full bg-[#14142d] pl-11 pr-4 py-2.5 text-xs md:text-sm text-white placeholder-zinc-500 border border-white/5 focus:border-[#4ce3e5]/60 focus:outline-none shadow-lg transition"
-              />
-            </div>
+        {/* Right: Quick Glass Actions & Profile */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={() => {
+              setSelectedPlaylist(null);
+              setActiveView('library');
+            }}
+            className={`hidden md:flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-pill text-xs font-semibold transition hover:bg-white/20 ${
+              activeView === 'library' && !selectedPlaylist ? 'bg-white/25 text-white' : 'text-white/80'
+            }`}
+            title="Your Library"
+          >
+            <Library size={14} />
+            Library
+          </button>
 
-            {/* Profile Avatar / Notification Bell */}
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                onClick={() => setIsSpotifyModalOpen(true)}
-                className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#6366f1] to-[#4ce3e5] text-black font-bold text-xs shadow-md shadow-cyan-400/20 hover:scale-105 active:scale-95 transition"
-              >
-                <Sparkles size={14} />
-                Import
-              </button>
+          <button
+            onClick={() => {
+              setSelectedPlaylist(null);
+              setActiveView('offline');
+            }}
+            className={`hidden md:flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-pill text-xs font-semibold transition hover:bg-white/20 ${
+              activeView === 'offline' && !selectedPlaylist ? 'bg-white/25 text-white' : 'text-white/80'
+            }`}
+            title="Offline Downloads"
+          >
+            <WifiOff size={14} />
+            Offline
+          </button>
 
-              <div
-                className="w-9 h-9 rounded-full bg-[#6366f1] hover:bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm shadow-lg shadow-indigo-500/25 cursor-pointer transition select-none"
-                title="Dhiren's Profile"
-              >
-                D
-              </div>
-            </div>
+          <button
+            onClick={() => setIsCreatePlaylistOpen(true)}
+            className="hidden sm:flex items-center gap-1 px-3 py-2 rounded-full glass-pill text-xs font-semibold text-white/85 hover:bg-white/20 transition"
+            title="Create Playlist"
+          >
+            <Plus size={14} />
+            New
+          </button>
+
+          <button
+            onClick={() => setIsSpotifyModalOpen(true)}
+            className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-pill text-xs font-bold text-[#1ed760] hover:bg-white/20 transition"
+            title="Import from Spotify"
+          >
+            <Sparkles size={14} />
+            Import
+          </button>
+
+          <div
+            className="w-9 h-9 rounded-full glass-pill text-white flex items-center justify-center font-bold text-sm cursor-pointer hover:bg-white/25 transition select-none"
+            title="Dhiren's Profile"
+          >
+            D
           </div>
+        </div>
+      </header>
+
+      {/* 2. Main Floating Glass Window + Optional Right Queue Panel */}
+      <div className="flex-1 min-h-0 w-full max-w-6xl mx-auto px-3 md:px-4 pb-2 flex gap-4 overflow-hidden">
+        <main className="glass-window rounded-[32px] flex-1 overflow-y-auto p-5 md:p-7 pb-28 md:pb-8">
 
           {/* VIEW: Playlist View Selected */}
           {selectedPlaylist ? (
@@ -457,17 +491,93 @@ export default function HomeScreenPage() {
             />
           ) : (
             <>
-              {/* VIEW 1: HOME (Image 5 & Image 2) */}
+              {/* VIEW 1: HOME (Spatial Glassmorphic Library Carousel + Feed) */}
               {activeView === 'home' && (
-                <div className="space-y-8 animate-in fade-in">
-                  {/* Hero Greeting (Image 5 & Image 2) */}
-                  <div className="space-y-1">
-                    <p className="text-xs md:text-sm text-zinc-400 font-medium">
+                <div className="space-y-7 animate-in fade-in">
+                  {/* Your Library Horizontal Cover Carousel (Image 1 style) */}
+                  <div className="space-y-3.5">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h2 className="text-xl font-extrabold text-white tracking-tight flex items-center gap-2">
+                        Your Library
+                      </h2>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setActiveView('library')}
+                          className="px-3.5 py-1 rounded-full text-xs font-semibold glass-chip-active text-white transition"
+                        >
+                          Playlists
+                        </button>
+                        <button
+                          onClick={() => setActiveFilter('Made For You')}
+                          className="px-3.5 py-1 rounded-full text-xs font-semibold glass-chip text-white/80 hover:text-white transition"
+                        >
+                          Albums
+                        </button>
+                        <button
+                          onClick={() => setActiveView('search')}
+                          className="px-3.5 py-1 rounded-full text-xs font-semibold glass-chip text-white/80 hover:text-white transition"
+                        >
+                          Artist
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
+                      {/* Liked Songs Card */}
+                      <div
+                        onClick={() =>
+                          setSelectedPlaylist({
+                            id: 'liked_songs',
+                            name: 'Liked Songs',
+                            description: 'Your favorite tracks',
+                            createdAt: Date.now(),
+                            songIds: likedSongsList.map((s) => s.id),
+                            songs: likedSongsList,
+                          })
+                        }
+                        className="w-32 sm:w-36 shrink-0 cursor-pointer group"
+                      >
+                        <div className="w-full aspect-square rounded-2xl bg-gradient-to-br from-[#5b4ef0] via-[#6e64f5] to-[#7c8cff] flex items-center justify-center shadow-lg relative overflow-hidden mb-2 group-hover:scale-[1.03] transition-transform">
+                          <Heart size={36} fill="white" className="text-white drop-shadow" />
+                          <span className="absolute top-2.5 right-2.5 w-2.5 h-2.5 rounded-full bg-[#1ed760] shadow-[0_0_8px_#1ed760]" />
+                        </div>
+                        <p className="text-xs font-bold text-white truncate">Liked Songs</p>
+                        <p className="text-[11px] text-white/60 truncate">{likedSongsList.length} songs</p>
+                      </div>
+
+                      {/* User Playlists (Mine, My playlist, etc.) */}
+                      {playlists.map((p) => (
+                        <div
+                          key={p.id}
+                          onClick={() => setSelectedPlaylist(p)}
+                          className="w-32 sm:w-36 shrink-0 cursor-pointer group"
+                        >
+                          <div className="w-full aspect-square rounded-2xl bg-white/10 overflow-hidden shadow-lg relative mb-2 border border-white/10 group-hover:scale-[1.03] transition-transform">
+                            {p.coverImage ? (
+                              <img src={p.coverImage} alt={p.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center bg-white/10 text-white/60">
+                                <ListMusic size={32} />
+                              </div>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold text-white truncate">{p.name}</p>
+                          <p className="text-[11px] text-white/60 truncate">
+                            {p.songIds?.length || 0} songs
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Hero Greeting */}
+                  <div className="space-y-1 pt-1 border-t border-white/10">
+                    <p className="text-xs md:text-sm text-white/65 font-medium">
                       {getGreeting()}, Dhiren
                     </p>
-                    <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-white leading-tight">
+                    <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
                       What should the {getTimePeriodWord()}{' '}
-                      <span className="text-[#4ce3e5] bg-gradient-to-r from-[#4ce3e5] to-[#38ef7d] bg-clip-text text-transparent">
+                      <span className="text-[#1ed760]">
                         sound
                       </span>{' '}
                       like?
@@ -482,8 +592,8 @@ export default function HomeScreenPage() {
                         onClick={() => setActiveFilter(chip)}
                         className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
                           activeFilter === chip
-                            ? 'bg-[#4ce3e5] text-black font-bold shadow-lg shadow-cyan-400/25'
-                            : 'bg-[#15152f] hover:bg-[#1f1f42] text-zinc-300 border border-white/5'
+                            ? 'glass-chip-active text-white font-bold'
+                            : 'glass-chip hover:bg-white/15 text-white/75'
                         }`}
                       >
                         {chip}
@@ -491,7 +601,7 @@ export default function HomeScreenPage() {
                     ))}
                     <button
                       onClick={() => loadHomeMusic(activeFilter)}
-                      className="p-1.5 rounded-full bg-[#15152f] hover:bg-[#1f1f42] text-zinc-400 hover:text-white transition ml-auto"
+                      className="p-1.5 rounded-full glass-chip hover:bg-white/15 text-white/70 hover:text-white transition ml-auto"
                       title="Refresh"
                     >
                       <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
@@ -901,17 +1011,49 @@ export default function HomeScreenPage() {
           )}
         </main>
 
-        {/* Persistent Audio Player (Adjustable to sidebar, with cyan controls) */}
-        <Player
-          isLiked={currentSong ? !!likedSongIds[currentSong.id] : false}
-          onLike={() => currentSong && toggleLike(currentSong)}
-          onOpenAddToPlaylist={() => currentSong && setSelectedSongForPlaylist(currentSong)}
-          onToggleQueue={() => setIsRightPanelOpen((prev) => !prev)}
-        />
+        {/* Optional Right Sidebar: "NOW PLAYING" & "UP NEXT" */}
+        {isRightPanelOpen && (
+          <div className="hidden lg:block glass-window rounded-[32px] overflow-hidden shrink-0">
+            <NowPlayingRightPanel onSongSelect={(song) => playSong(song)} />
+          </div>
+        )}
       </div>
 
-      {/* 3. Right Sidebar: "NOW PLAYING" & "UP NEXT" (Desktop Image 5) */}
-      {isRightPanelOpen && <NowPlayingRightPanel onSongSelect={(song) => playSong(song)} />}
+      {/* 3. Persistent Floating 3-Pill Audio Player */}
+      <Player
+        isLiked={currentSong ? !!likedSongIds[currentSong.id] : false}
+        onLike={() => currentSong && toggleLike(currentSong)}
+        onOpenAddToPlaylist={() => currentSong && setSelectedSongForPlaylist(currentSong)}
+        onToggleQueue={() => setIsRightPanelOpen((prev) => !prev)}
+      />
+
+      {/* Mobile Bottom Glass Navigation */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 glass-pill border-t border-white/15 px-6 py-2.5 flex items-center justify-around">
+        {[
+          { id: 'home', label: 'Home', icon: Home },
+          { id: 'search', label: 'Search', icon: SearchIcon },
+          { id: 'library', label: 'Library', icon: Library },
+          { id: 'offline', label: 'Offline', icon: WifiOff },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = activeView === item.id && !selectedPlaylist;
+          return (
+            <button
+              key={item.id}
+              onClick={() => {
+                setSelectedPlaylist(null);
+                setActiveView(item.id as 'home' | 'search' | 'library' | 'offline');
+              }}
+              className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold transition ${
+                active ? 'text-[#1ed760]' : 'text-white/65 hover:text-white'
+              }`}
+            >
+              <Icon size={18} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       {/* Spotify Import Modal */}
       <SpotifyImportModal

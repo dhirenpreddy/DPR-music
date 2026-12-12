@@ -18,6 +18,10 @@ import {
   AlertCircle,
   Loader2,
   ListMusic,
+  MoreHorizontal,
+  Maximize2,
+  ListPlus,
+  MonitorSpeaker,
   Sparkles,
 } from 'lucide-react';
 import { usePlayer } from '../../lib/PlayerContext';
@@ -47,6 +51,7 @@ export default function Player({
     isMuted,
     isOfflinePlayback,
     isShuffle,
+    shuffleMode,
     repeatMode,
     errorToast,
     togglePlay,
@@ -63,9 +68,9 @@ export default function Player({
 
   const [isDownloaded, setIsDownloaded] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
-  const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
+  const [isCardOpen, setIsCardOpen] = useState(false);
+  const [isLeftMenuOpen, setIsLeftMenuOpen] = useState(false);
 
-  // Check if current track is saved offline
   useEffect(() => {
     if (!currentSong) return;
     let isMounted = true;
@@ -95,21 +100,28 @@ export default function Player({
 
   if (!currentSong) return null;
 
+  const progressPct = Math.min(100, Math.max(0, (progress / (duration || 1)) * 100));
+
   return (
     <>
       {/* Toast Notification Banner */}
       {errorToast && (
         <div
-          className={`fixed bottom-28 md:bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 text-xs px-4 py-2 rounded-full shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-2 ${
+          className={`fixed bottom-28 md:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 text-xs px-4 py-2 rounded-full shadow-2xl glass-pill ${
             errorToast.startsWith('Saved') ||
             errorToast.includes('Enabled') ||
-            errorToast.includes('Disabled')
-              ? 'bg-[#152a38]/95 border border-cyan-400/40 text-cyan-200'
-              : 'bg-red-950/90 border border-red-800/80 text-red-200'
+            errorToast.includes('Disabled') ||
+            errorToast.includes('Added') ||
+            errorToast.includes('Shuffle')
+              ? 'border-[#1ed760]/40 text-white'
+              : 'border-red-400/40 text-red-200'
           }`}
         >
-          {errorToast.startsWith('Saved') || errorToast.includes('Enabled') ? (
-            <CheckCircle2 size={15} className="shrink-0 text-[#4ce3e5]" />
+          {errorToast.startsWith('Saved') ||
+          errorToast.includes('Enabled') ||
+          errorToast.includes('Added') ||
+          errorToast.includes('Shuffle') ? (
+            <CheckCircle2 size={15} className="shrink-0 text-[#1ed760]" />
           ) : (
             <AlertCircle size={15} className="shrink-0 text-red-400" />
           )}
@@ -120,240 +132,283 @@ export default function Player({
         </div>
       )}
 
-      {/* MOBILE FLOATING MINI PLAYER (Image 2) */}
+      {/* MOBILE FLOATING MINI PLAYER */}
       <div className="md:hidden fixed bottom-18 left-3 right-3 z-40">
         <div
-          onClick={() => setIsMobileModalOpen(true)}
-          className="p-2.5 rounded-3xl bg-[#14142d]/95 backdrop-blur-2xl border border-white/10 shadow-[0_10px_35px_rgba(0,0,0,0.8)] flex items-center justify-between cursor-pointer active:scale-[0.99] transition relative overflow-hidden"
+          onClick={() => setIsCardOpen(true)}
+          className="p-2.5 rounded-full glass-pill flex items-center justify-between cursor-pointer active:scale-[0.99] transition relative overflow-hidden"
         >
-          {/* Progress bar line along bottom */}
-          <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/10">
+          <div className="absolute bottom-0 left-5 right-5 h-[2px] bg-white/15 rounded-full overflow-hidden">
             <div
-              style={{ width: `${(progress / (duration || 1)) * 100}%` }}
-              className="h-full bg-[#4ce3e5]"
+              style={{ width: `${progressPct}%` }}
+              className="h-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)]"
             />
           </div>
 
-          <div className="flex items-center gap-3 min-w-0 pr-2">
+          <div className="flex items-center gap-3 min-w-0 pr-2 pl-1">
             <img
               src={currentSong.image}
               alt={currentSong.title}
-              className="w-11 h-11 rounded-2xl object-cover shadow"
+              className="w-10 h-10 rounded-full object-cover shadow"
             />
             <div className="overflow-hidden min-w-0">
-              <p className="text-white text-xs font-extrabold truncate">
+              <p className={`text-xs font-bold truncate ${isPlaying ? 'text-[#1ed760]' : 'text-white'}`}>
                 {currentSong.title}
               </p>
-              <p className="text-zinc-400 text-[11px] truncate">
-                {currentSong.artist}
-              </p>
+              <p className="text-white/60 text-[11px] truncate">{currentSong.artist}</p>
             </div>
           </div>
 
-          {/* Cyan Play/Pause Button */}
           <button
             onClick={(e) => {
               e.stopPropagation();
               togglePlay();
             }}
-            className="w-10 h-10 rounded-full bg-[#4ce3e5] text-black flex items-center justify-center shadow-lg shadow-cyan-400/30 shrink-0"
+            className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center shadow-lg shrink-0 mr-0.5"
           >
             {playbackState === 'buffering' || playbackState === 'loading' ? (
-              <Loader2 size={18} className="animate-spin" />
+              <Loader2 size={16} className="animate-spin" />
             ) : isPlaying ? (
-              <Pause size={18} fill="black" />
+              <Pause size={16} fill="black" />
             ) : (
-              <Play size={18} fill="black" className="ml-0.5" />
+              <Play size={16} fill="black" className="ml-0.5" />
             )}
           </button>
         </div>
       </div>
 
-      {/* DESKTOP PLAYER BAR (Image 5 & Image 1) */}
-      <div className="hidden md:block relative w-full shrink-0 z-40 bg-[#0d0d21]/95 backdrop-blur-2xl border-t border-white/5 px-6 py-3 shadow-[0_-10px_30px_rgba(0,0,0,0.8)]">
-        {/* Scrubber Line (Electric Cyan Accent) */}
-        <div className="absolute top-0 left-0 right-0 -translate-y-1/2 group px-2">
-          <input
-            type="range"
-            min="0"
-            max={duration || 0}
-            value={progress}
-            onChange={(e) => seek(parseFloat(e.target.value))}
-            className="w-full h-1 bg-[#252545] rounded-full appearance-none cursor-pointer accent-[#4ce3e5] hover:h-1.5 transition-all focus:outline-none"
-          />
-        </div>
+      {/* DESKTOP FLOATING 3-PILL SPATIAL PLAYER DOCK */}
+      <div className="hidden md:flex items-center justify-center gap-3 w-full max-w-5xl mx-auto px-4 pb-4 pt-1 shrink-0 z-40">
+        {/* PILL 1: Track Info */}
+        <div className="relative glass-pill rounded-full px-3 py-2 flex items-center gap-3 w-[250px] shrink-0">
+          <button
+            onClick={() => setIsCardOpen(true)}
+            className="relative shrink-0 w-10 h-10 rounded-xl overflow-hidden bg-white/10 border border-white/15 shadow-md hover:scale-105 transition"
+            title="Open Now Playing Card"
+          >
+            <img
+              src={currentSong.image}
+              alt={currentSong.title}
+              className="w-full h-full object-cover"
+            />
+            {isOfflinePlayback && (
+              <div
+                className="absolute bottom-0.5 right-0.5 p-0.5 rounded-full bg-[#1ed760] text-black shadow"
+                title="Offline Playback"
+              >
+                <WifiOff size={9} strokeWidth={3} />
+              </div>
+            )}
+          </button>
 
-        <div className="flex items-center justify-between w-full max-w-7xl mx-auto gap-4">
-          {/* Left: Track Info & Artwork */}
-          <div className="flex items-center gap-3 w-1/4 min-w-0">
-            <div className="relative group shrink-0 w-12 h-12 rounded-2xl overflow-hidden bg-zinc-800 border border-white/5 shadow-md">
-              <img
-                src={currentSong.image}
-                alt={currentSong.title}
-                className="w-full h-full object-cover"
-              />
-              {isOfflinePlayback && (
-                <div
-                  className="absolute bottom-0.5 right-0.5 p-0.5 rounded-full bg-[#4ce3e5] text-black shadow"
-                  title="Offline Playback"
-                >
-                  <WifiOff size={10} strokeWidth={3} />
-                </div>
-              )}
-            </div>
+          <div
+            onClick={() => setIsCardOpen(true)}
+            className="overflow-hidden min-w-0 flex-1 cursor-pointer"
+          >
+            <p className={`text-xs font-bold truncate ${isPlaying ? 'text-[#1ed760]' : 'text-white'}`}>
+              {currentSong.title}
+            </p>
+            <p className="text-white/65 text-[11px] truncate">{currentSong.artist}</p>
+          </div>
 
-            <div className="overflow-hidden min-w-0">
-              <p className="text-white text-xs font-bold truncate">
-                {currentSong.title}
-              </p>
-              <p className="text-zinc-400 text-[11px] truncate">
-                {currentSong.artist}
-              </p>
-            </div>
+          <button
+            onClick={() => setIsLeftMenuOpen((prev) => !prev)}
+            className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/10 transition shrink-0"
+            title="Track options"
+          >
+            <MoreHorizontal size={16} />
+          </button>
 
-            <div className="flex items-center gap-1 shrink-0 ml-1">
+          {isLeftMenuOpen && (
+            <div
+              onMouseLeave={() => setIsLeftMenuOpen(false)}
+              className="absolute bottom-14 left-0 w-52 rounded-2xl glass-menu p-1.5 z-50 text-xs"
+            >
               {onLike && (
                 <button
-                  onClick={onLike}
-                  className={`p-1.5 rounded-full transition ${
-                    isLiked
-                      ? 'text-[#4ce3e5]'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                  title={isLiked ? 'Unlike' : 'Like'}
+                  onClick={() => {
+                    onLike();
+                    setIsLeftMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-white/15 text-white transition text-left"
                 >
-                  <Heart size={16} fill={isLiked ? 'currentColor' : 'none'} />
+                  <Heart size={14} className={isLiked ? 'text-[#1ed760]' : ''} fill={isLiked ? 'currentColor' : 'none'} />
+                  {isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
                 </button>
               )}
-
+              {onOpenAddToPlaylist && (
+                <button
+                  onClick={() => {
+                    onOpenAddToPlaylist();
+                    setIsLeftMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-white/15 text-white transition text-left"
+                >
+                  <ListPlus size={14} />
+                  Add to playlist
+                </button>
+              )}
               <button
-                onClick={handleDownload}
+                onClick={() => {
+                  handleDownload();
+                  setIsLeftMenuOpen(false);
+                }}
                 disabled={isDownloading || isDownloaded}
-                className={`p-1.5 rounded-full transition ${
-                  isDownloaded ? 'text-[#4ce3e5]' : 'text-zinc-400 hover:text-white'
-                }`}
-                title={isDownloaded ? 'Downloaded' : 'Download for offline playback'}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-white/15 text-white transition text-left disabled:opacity-60"
               >
-                {isDownloading ? (
-                  <Loader2 size={16} className="animate-spin text-[#4ce3e5]" />
-                ) : isDownloaded ? (
-                  <CheckCircle2 size={16} />
-                ) : (
-                  <Download size={16} />
-                )}
+                {isDownloaded ? <CheckCircle2 size={14} className="text-[#1ed760]" /> : <Download size={14} />}
+                {isDownloaded ? 'Downloaded offline' : isDownloading ? 'Downloading...' : 'Save for offline'}
               </button>
             </div>
+          )}
+        </div>
+
+        {/* PILL 2: Playback Controls + Glowing Progress */}
+        <div className="glass-pill rounded-full px-6 py-2 flex flex-col items-center justify-center flex-1 max-w-lg min-w-[300px]">
+          <div className="flex items-center gap-5 mb-1">
+            <button
+              onClick={toggleShuffle}
+              className={`relative p-1 rounded-full transition ${
+                isShuffle ? 'text-[#1ed760]' : 'text-white/65 hover:text-white'
+              }`}
+              title={
+                shuffleMode === 'smart'
+                  ? 'Smart Shuffle On (click to turn off)'
+                  : shuffleMode === 'shuffle'
+                  ? 'Shuffle On (click for Smart Shuffle)'
+                  : 'Shuffle Off (click to enable)'
+              }
+            >
+              <Shuffle size={15} />
+              {shuffleMode === 'smart' && (
+                <Sparkles size={9} className="absolute -top-0.5 -right-1 text-[#1ed760]" />
+              )}
+            </button>
+
+            <button
+              onClick={previous}
+              className="text-white/85 hover:text-white transition active:scale-90 p-0.5"
+              title="Previous Track"
+            >
+              <SkipBack size={18} fill="currentColor" />
+            </button>
+
+            <button
+              onClick={togglePlay}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-white hover:scale-110 active:scale-95 transition"
+              title={isPlaying ? 'Pause' : 'Play'}
+            >
+              {playbackState === 'buffering' || playbackState === 'loading' ? (
+                <Loader2 size={18} className="animate-spin" />
+              ) : isPlaying ? (
+                <Pause size={19} fill="white" />
+              ) : (
+                <Play size={19} fill="white" className="ml-0.5" />
+              )}
+            </button>
+
+            <button
+              onClick={next}
+              className="text-white/85 hover:text-white transition active:scale-90 p-0.5"
+              title="Next Track"
+            >
+              <SkipForward size={18} fill="currentColor" />
+            </button>
+
+            <button
+              onClick={cycleRepeat}
+              className={`p-1 rounded-full transition ${
+                repeatMode !== 'off' ? 'text-[#1ed760]' : 'text-white/65 hover:text-white'
+              }`}
+              title={`Repeat: ${repeatMode}`}
+            >
+              {repeatMode === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
+            </button>
           </div>
 
-          {/* Center: Controls & Scrubber Timestamps */}
-          <div className="flex flex-col items-center gap-1 flex-1 max-w-lg">
-            <div className="flex items-center gap-5">
-              {/* Shuffle */}
-              <button
-                onClick={toggleShuffle}
-                className={`p-1.5 rounded-full transition ${
-                  isShuffle ? 'text-[#4ce3e5]' : 'text-zinc-400 hover:text-white'
-                }`}
-                title="Shuffle"
-              >
-                <Shuffle size={16} />
-              </button>
-
-              {/* Previous */}
-              <button
-                onClick={previous}
-                className="text-zinc-300 hover:text-white transition active:scale-90 p-1"
-                title="Previous Track"
-              >
-                <SkipBack size={19} fill="currentColor" />
-              </button>
-
-              {/* Cyan Play/Pause Button */}
-              <button
-                onClick={togglePlay}
-                className="w-10 h-10 rounded-full bg-[#4ce3e5] hover:bg-[#38ccd0] text-black flex items-center justify-center shadow-lg shadow-cyan-400/30 hover:scale-105 active:scale-95 transition"
-                title={isPlaying ? 'Pause' : 'Play'}
-              >
-                {playbackState === 'buffering' || playbackState === 'loading' ? (
-                  <Loader2 size={18} className="animate-spin" />
-                ) : isPlaying ? (
-                  <Pause size={18} fill="black" />
-                ) : (
-                  <Play size={18} fill="black" className="ml-0.5" />
-                )}
-              </button>
-
-              {/* Next */}
-              <button
-                onClick={next}
-                className="text-zinc-300 hover:text-white transition active:scale-90 p-1"
-                title="Next Track"
-              >
-                <SkipForward size={19} fill="currentColor" />
-              </button>
-
-              {/* Repeat */}
-              <button
-                onClick={cycleRepeat}
-                className={`p-1.5 rounded-full transition ${
-                  repeatMode !== 'off' ? 'text-[#4ce3e5]' : 'text-zinc-400 hover:text-white'
-                }`}
-                title={`Repeat: ${repeatMode}`}
-              >
-                {repeatMode === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
-              </button>
-            </div>
-
-            {/* Time Indicators */}
-            <div className="flex items-center gap-2 text-[10px] text-zinc-500 font-mono">
-              <span>{formatTime(progress)}</span>
-              <span>/</span>
-              <span>{formatTime(duration)}</span>
-            </div>
-          </div>
-
-          {/* Right: 320 kbps Badge, Volume & Queue */}
-          <div className="w-1/4 flex justify-end items-center gap-3 text-zinc-400">
-            {/* 320 kbps Audio Quality Badge (Image 5 & Image 3) */}
-            <span className="px-2.5 py-1 rounded-full bg-[#1b1b36] border border-[#4ce3e5]/30 text-[10px] font-bold text-[#4ce3e5] tracking-wide select-none flex items-center gap-1">
-              <Sparkles size={11} />
-              320 kbps
+          <div className="flex items-center gap-2.5 w-full">
+            <span className="text-[10px] text-white/65 font-mono w-8 text-right shrink-0">
+              {formatTime(progress)}
             </span>
 
-            {/* Volume Control */}
-            <div className="flex items-center gap-1.5">
-              <button onClick={toggleMute} className="hover:text-white transition p-1">
-                {isMuted || volume === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}
-              </button>
+            <div className="relative flex-1 h-3 flex items-center group">
+              <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
+                <div
+                  style={{ width: `${progressPct}%` }}
+                  className="h-full bg-white rounded-full shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+                />
+              </div>
               <input
                 type="range"
                 min="0"
-                max="1"
-                step="0.01"
-                value={isMuted ? 0 : volume}
-                onChange={(e) => setVolume(parseFloat(e.target.value))}
-                className="w-16 lg:w-20 h-1 bg-[#252545] rounded-full appearance-none cursor-pointer accent-[#4ce3e5] hover:h-1.5 transition-all"
+                max={duration || 0}
+                value={progress}
+                onChange={(e) => seek(parseFloat(e.target.value))}
+                className="glass-slider absolute inset-0 w-full h-full opacity-0 group-hover:opacity-100 transition-opacity"
+                aria-label="Seek"
               />
             </div>
 
-            {/* Queue Toggle Button */}
-            {onToggleQueue && (
-              <button
-                onClick={onToggleQueue}
-                className="p-1.5 rounded-xl hover:bg-white/5 hover:text-white transition"
-                title="Toggle Queue"
-              >
-                <ListMusic size={18} />
-              </button>
-            )}
+            <span className="text-[10px] text-white/65 font-mono w-8 shrink-0">
+              {formatTime(duration)}
+            </span>
           </div>
+        </div>
+
+        {/* PILL 3: Queue, Volume & Expand Card */}
+        <div className="glass-pill rounded-full px-4 py-3 flex items-center gap-3 shrink-0">
+          <button
+            onClick={() => setIsCardOpen(true)}
+            className="text-white/70 hover:text-white transition"
+            title="Now Playing Card"
+          >
+            <MonitorSpeaker size={16} />
+          </button>
+
+          {onToggleQueue && (
+            <button
+              onClick={onToggleQueue}
+              className="text-white/70 hover:text-white transition"
+              title="Queue & Lyrics"
+            >
+              <ListMusic size={16} />
+            </button>
+          )}
+
+          <div className="flex items-center gap-1.5 group">
+            <button
+              onClick={toggleMute}
+              className="text-white/70 hover:text-white transition"
+              title={isMuted ? 'Unmute' : 'Mute'}
+            >
+              {isMuted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            </button>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.02"
+              value={isMuted ? 0 : volume}
+              onChange={(e) => setVolume(parseFloat(e.target.value))}
+              className="w-16 h-1 bg-white/25 rounded-full appearance-none cursor-pointer accent-white focus:outline-none"
+              aria-label="Volume"
+            />
+          </div>
+
+          <button
+            onClick={() => setIsCardOpen(true)}
+            className="text-white/70 hover:text-white transition"
+            title="Expand Now Playing"
+          >
+            <Maximize2 size={15} />
+          </button>
         </div>
       </div>
 
-      {/* Full-Screen Mobile Modal (Image 3) */}
+      {/* Floating Glass Now Playing Card (Image 2 style, works on Desktop & Mobile) */}
       <MobileNowPlayingModal
-        isOpen={isMobileModalOpen}
-        onClose={() => setIsMobileModalOpen(false)}
+        isOpen={isCardOpen}
+        onClose={() => setIsCardOpen(false)}
         isLiked={isLiked}
         onToggleLike={onLike || (() => {})}
         onOpenAddToPlaylist={onOpenAddToPlaylist}

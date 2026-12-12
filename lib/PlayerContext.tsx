@@ -1,8 +1,9 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
-import { NormalizedSong, PlaybackState, RepeatMode } from './types';
+import { NormalizedSong, PlaybackState, RepeatMode, ShuffleMode } from './types';
 import { getOfflineAudioUrl } from './offlineStorage';
+import { getSongSuggestions } from './api';
 
 interface PlayerContextType {
   currentSong: NormalizedSong | null;
@@ -16,6 +17,7 @@ interface PlayerContextType {
   queue: NormalizedSong[];
   queueIndex: number;
   isShuffle: boolean;
+  shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
   errorToast: string | null;
   isAutoDownload: boolean;
@@ -58,7 +60,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<NormalizedSong[]>([]);
   const [originalQueue, setOriginalQueue] = useState<NormalizedSong[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
-  const [isShuffle, setIsShuffle] = useState(false);
+  const [shuffleMode, setShuffleMode] = useState<ShuffleMode>('off');
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [isAutoDownload, setIsAutoDownload] = useState<boolean>(false);
@@ -476,28 +478,62 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const toggleShuffle = useCallback(() => {
-    setIsShuffle((prev) => {
-      const nextState = !prev;
-      if (nextState) {
-        // Shuffle queue keeping current song at top
-        const rest = queue.filter((s) => s.id !== currentSong?.id);
-        for (let i = rest.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [rest[i], rest[j]] = [rest[j], rest[i]];
-        }
-        setQueue(currentSong ? [currentSong, ...rest] : rest);
-        setQueueIndex(0);
-      } else {
-        // Restore original queue order
-        setQueue(originalQueue);
-        if (currentSong) {
-          const idx = originalQueue.findIndex((s) => s.id === currentSong.id);
-          setQueueIndex(idx !== -1 ? idx : 0);
-        }
+    const shuffleArray = (arr: NormalizedSong[]) => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
       }
-      return nextState;
-    });
-  }, [queue, currentSong, originalQueue]);
+      return copy;
+    };
+
+    if (shuffleMode === 'off') {
+      const rest = shuffleArray(originalQueue.filter((s) => s.id !== currentSong?.id));
+      setQueue(currentSong ? [currentSong, ...rest] : rest);
+      setQueueIndex(0);
+      setShuffleMode('shuffle');
+      setErrorToast('Shuffle On');
+    } else if (shuffleMode === 'shuffle') {
+      setShuffleMode('smart');
+      setErrorToast('Smart Shuffle On: Mixing in similar tracks');
+
+      const baseRest = shuffleArray(originalQueue.filter((s) => s.id !== currentSong?.id));
+      const seedSong = currentSong || originalQueue[0];
+      if (seedSong) {
+        getSongSuggestions(seedSong.id, 8)
+          .then((suggestions) => {
+            const existingIds = new Set(originalQueue.map((s) => s.id));
+            const fresh = suggestions.filter((s) => !existingIds.has(s.id));
+            if (fresh.length === 0) return;
+
+            // Interleave 1 smart recommendation every 2 queue tracks
+            const mixed: NormalizedSong[] = [];
+            let fIdx = 0;
+            for (let i = 0; i < baseRest.length; i++) {
+              mixed.push(baseRest[i]);
+              if ((i + 1) % 2 === 0 && fIdx < fresh.length) {
+                mixed.push(fresh[fIdx++]);
+              }
+            }
+            while (fIdx < fresh.length) {
+              mixed.push(fresh[fIdx++]);
+            }
+
+            setQueue(currentSong ? [currentSong, ...mixed] : mixed);
+            setQueueIndex(0);
+          })
+          .catch(() => {});
+      }
+    } else {
+      setQueue(originalQueue);
+      if (currentSong) {
+        const idx = originalQueue.findIndex((s) => s.id === currentSong.id);
+        setQueueIndex(idx !== -1 ? idx : 0);
+      }
+      setShuffleMode('off');
+      setErrorToast('Shuffle Off');
+    }
+  }, [shuffleMode, currentSong, originalQueue]);
 
   const cycleRepeat = useCallback(() => {
     setRepeatMode((prev) => {
@@ -546,7 +582,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isOfflinePlayback,
         queue,
         queueIndex,
-        isShuffle,
+        isShuffle: shuffleMode !== 'off',
+        shuffleMode,
         repeatMode,
         errorToast,
         isAutoDownload,

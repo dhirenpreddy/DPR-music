@@ -59,10 +59,10 @@ export default function SongCard({
   return (
     <div
       onClick={handlePlayClick}
-      className={`group relative flex flex-col p-3 rounded-3xl transition-all duration-300 cursor-pointer shadow-lg active:scale-[0.98] ${
+      className={`group relative flex flex-col p-3 rounded-3xl transition-all duration-300 cursor-pointer shadow-lg active:scale-[0.98] backdrop-blur-xl ${
         isCurrentPlaying
-          ? 'bg-[#181836] border-2 border-[#4ce3e5] shadow-[0_0_20px_rgba(76,227,229,0.25)]'
-          : 'bg-[#14142a]/80 hover:bg-[#1a1a36] border border-white/5 hover:border-[#4ce3e5]/40'
+          ? 'bg-white/20 border border-[#1ed760]/70 shadow-[0_0_24px_rgba(30,215,96,0.22)]'
+          : 'bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 hover:border-white/25'
       }`}
     >
       {/* Artwork Container */}

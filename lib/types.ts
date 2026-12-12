@@ -39,3 +39,4 @@ export interface Playlist {
 
 export type PlaybackState = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'error';
 export type RepeatMode = 'off' | 'all' | 'one';
+export type ShuffleMode = 'off' | 'shuffle' | 'smart';

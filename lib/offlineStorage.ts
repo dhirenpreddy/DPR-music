@@ -1,4 +1,5 @@
 import { NormalizedSong, Playlist } from './types';
+import minePlaylistSeed from './minePlaylistSeed.json';
 
 const DB_NAME = 'dpr_music_db';
 const DB_VERSION = 1;
@@ -310,28 +311,49 @@ export const MY_SPOTIFY_PLAYLIST_ID = 'playlist_spotify_3VcKEMO4Znh9yIKyef9DwR';
 export const MY_SPOTIFY_PLAYLIST_URL = 'https://open.spotify.com/playlist/3VcKEMO4Znh9yIKyef9DwR';
 const SEED_FLAG_KEY = 'dpr_seeded_my_playlist_v1';
 
+export const MINE_PLAYLIST_ID = 'playlist_mine';
+const SEED_MINE_FLAG_KEY = 'dpr_seeded_mine_playlist_v1';
+
 /**
- * Creates the user's "My playlist" (mirroring their Spotify playlist) once.
- * A flag remembers that it was seeded, so deleting it later is respected.
+ * Creates the user's seeded playlists ("My playlist" and "Mine") once.
+ * Flags remember that they were seeded, so deleting them later is respected.
  */
 export async function ensureSeedPlaylists(): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
-    if (localStorage.getItem(SEED_FLAG_KEY) === 'true') return;
-
     const existing = await getPlaylists();
-    if (!existing.some((p) => p.id === MY_SPOTIFY_PLAYLIST_ID)) {
-      await savePlaylist({
-        id: MY_SPOTIFY_PLAYLIST_ID,
-        name: 'My playlist',
-        description: 'Mirrors your Spotify playlist. Add songs anytime or tap Sync.',
-        createdAt: Date.now(),
-        songIds: [],
-        songs: [],
-        spotifyUrl: MY_SPOTIFY_PLAYLIST_URL,
-      });
+
+    if (localStorage.getItem(SEED_FLAG_KEY) !== 'true') {
+      if (!existing.some((p) => p.id === MY_SPOTIFY_PLAYLIST_ID)) {
+        await savePlaylist({
+          id: MY_SPOTIFY_PLAYLIST_ID,
+          name: 'My playlist',
+          description: 'Mirrors your Spotify playlist. Add songs anytime or tap Sync.',
+          createdAt: Date.now(),
+          songIds: [],
+          songs: [],
+          spotifyUrl: MY_SPOTIFY_PLAYLIST_URL,
+        });
+      }
+      localStorage.setItem(SEED_FLAG_KEY, 'true');
     }
-    localStorage.setItem(SEED_FLAG_KEY, 'true');
+
+    if (localStorage.getItem(SEED_MINE_FLAG_KEY) !== 'true') {
+      if (!existing.some((p) => p.id === MINE_PLAYLIST_ID)) {
+        const seedSongs = minePlaylistSeed as NormalizedSong[];
+        const firstArt = seedSongs.find((s) => s.image && s.image !== '/placeholder.png')?.image;
+        await savePlaylist({
+          id: MINE_PLAYLIST_ID,
+          name: 'Mine',
+          description: 'Imported from your Spotify tracks.',
+          createdAt: Date.now(),
+          songIds: seedSongs.map((s) => s.id),
+          songs: seedSongs,
+          coverImage: firstArt,
+        });
+      }
+      localStorage.setItem(SEED_MINE_FLAG_KEY, 'true');
+    }
   } catch (err) {
     console.warn('Seeding default playlists failed:', err);
   }

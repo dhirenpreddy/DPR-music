@@ -17,7 +17,7 @@ export default function NowPlayingRightPanel({ onSongSelect }: NowPlayingRightPa
 
   if (!currentSong && queue.length === 0) {
     return (
-      <aside className="hidden xl:flex flex-col w-80 bg-[#0d0d21] border-l border-white/5 p-6 h-screen select-none shrink-0 overflow-y-auto">
+      <aside className="hidden lg:flex flex-col w-72 bg-transparent p-5 h-full select-none shrink-0 overflow-y-auto">
         <p className="text-[11px] tracking-widest uppercase font-bold text-zinc-500 mb-4">
           Now Playing
         </p>
@@ -31,7 +31,7 @@ export default function NowPlayingRightPanel({ onSongSelect }: NowPlayingRightPa
   }
 
   return (
-    <aside className="hidden xl:flex flex-col w-80 bg-[#0d0d21] border-l border-white/5 p-6 h-screen select-none shrink-0 overflow-y-auto">
+    <aside className="hidden lg:flex flex-col w-72 bg-transparent p-5 h-full select-none shrink-0 overflow-y-auto">
       {/* Top Header */}
       <p className="text-[11px] tracking-widest uppercase font-bold text-zinc-400 mb-4">
         Now Playing

@@ -230,6 +230,7 @@ export default function HomeScreenPage() {
 
   // Fetch songs based on current view/filter
   const loadHomeMusic = useCallback(async (filter: string) => {
+    let hasCached = false;
     // Check cached tracks first for instant rendering
     if (typeof window !== 'undefined') {
       try {
@@ -238,11 +239,15 @@ export default function HomeScreenPage() {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed) && parsed.length > 0) {
             setTracks(parsed);
+            hasCached = true;
           }
         }
       } catch {}
     }
 
+    if (!hasCached) {
+      setTracks([]);
+    }
     setIsLoading(true);
     let query = 'top hits';
 
@@ -715,7 +720,7 @@ export default function HomeScreenPage() {
                       <span className="text-xs text-zinc-500">{tracks.length} tracks available</span>
                     </div>
 
-                    {isLoading ? (
+                    {isLoading && tracks.length === 0 ? (
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
                         {Array.from({ length: 12 }).map((_, i) => (
                           <div

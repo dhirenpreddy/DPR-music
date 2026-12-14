@@ -2,8 +2,56 @@ import forge from 'node-forge';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { NormalizedSong, QualityStream, Playlist } from './types';
 
-// Fallback hosts to try if running on PC dev server
-const DEFAULT_PRIMARY = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001';
+// Public CORS-enabled JioSaavn REST APIs for web browsers (and fallback for native)
+interface RestApiBackend {
+  baseUrl: string;
+  songByIdPath: (id: string) => string;
+}
+
+const WEB_API_BACKENDS: RestApiBackend[] = [
+  ...(process.env.NEXT_PUBLIC_API_BASE_URL
+    ? [
+        {
+          baseUrl: `${process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, '')}/api`,
+          songByIdPath: (id: string) => `/songs/${id}`,
+        },
+      ]
+    : []),
+  {
+    baseUrl: 'https://saavn.sumit.co/api',
+    songByIdPath: (id: string) => `/songs/${id}`,
+  },
+  {
+    baseUrl: 'https://jiosaavn-api-privatecvc2.vercel.app',
+    songByIdPath: (id: string) => `/songs?id=${encodeURIComponent(id)}`,
+  },
+];
+
+function isNativePlatform(): boolean {
+  return typeof window !== 'undefined' && Capacitor.isNativePlatform();
+}
+
+async function fetchJsonFromRestBackends<T>(
+  buildPath: (backend: RestApiBackend) => string
+): Promise<T | null> {
+  for (const backend of WEB_API_BACKENDS) {
+    try {
+      const url = `${backend.baseUrl}${buildPath(backend)}`;
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      if (json && (json.success || json.status === 'SUCCESS' || json.data)) {
+        return json as T;
+      }
+    } catch {
+      // Try next backend
+    }
+  }
+  return null;
+}
 
 export function sanitizeUrl(url?: string): string {
   if (!url) return '';
@@ -231,58 +279,49 @@ async function callJioSaavnApi(callName: string, params: Record<string, string>)
 
 export async function searchSongs(query: string, page = 0, limit = 30): Promise<NormalizedSong[]> {
   if (!query || !query.trim()) return [];
+  const trimmed = query.trim();
 
-  // Try direct JioSaavn API first (works natively on APK & web)
-  try {
-    const data = await callJioSaavnApi('search.getResults', {
-      q: query.trim(),
-      p: String(page),
-      n: String(limit),
-    });
+  // On Android native APK, try direct JioSaavn API via CapacitorHttp first
+  if (isNativePlatform()) {
+    try {
+      const data = await callJioSaavnApi('search.getResults', {
+        q: trimmed,
+        p: String(page),
+        n: String(limit),
+      });
 
-    const rawList = data?.results || (Array.isArray(data) ? data : []);
-    const normalized = rawList.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
-    if (normalized.length > 0) return normalized;
-  } catch (err) {
-    console.warn('Direct searchSongs failed, trying local fallback:', err);
+      const rawList = data?.results || (Array.isArray(data) ? data : []);
+      const normalized = rawList.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
+      if (normalized.length > 0) return normalized;
+    } catch (err) {
+      console.warn('Direct searchSongs failed, trying REST fallback:', err);
+    }
   }
 
-  // Local PC dev backend fallback (for browser development)
-  try {
-    const res = await fetch(
-      `${DEFAULT_PRIMARY}/api/search/songs?query=${encodeURIComponent(query.trim())}&page=${page}&limit=${limit}`,
-      { headers: { Accept: 'application/json' }, cache: 'no-store' }
-    );
-    if (res.ok) {
-      const json = await res.json();
-      const rawList = json.data?.results || [];
-      return rawList.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
-    }
-  } catch {}
-
-  return [];
+  // Web browsers & fallback: query CORS-enabled JioSaavn REST APIs
+  const json = await fetchJsonFromRestBackends<any>(
+    () => `/search/songs?query=${encodeURIComponent(trimmed)}&page=${page}&limit=${limit}`
+  );
+  const rawList = json?.data?.results || [];
+  return rawList.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
 }
 
 export async function getSongById(id: string): Promise<NormalizedSong | null> {
   if (!id) return null;
 
-  try {
-    const data = await callJioSaavnApi('song.getDetails', { pids: id });
-    const rawSong = Array.isArray(data?.songs) ? data.songs[0] : (data?.[id] || data);
-    if (rawSong) return normalizeSong(rawSong);
-  } catch (err) {
-    console.warn(`getSongById direct failed (${id}):`, err);
+  if (isNativePlatform()) {
+    try {
+      const data = await callJioSaavnApi('song.getDetails', { pids: id });
+      const rawSong = Array.isArray(data?.songs) ? data.songs[0] : (data?.[id] || data);
+      if (rawSong) return normalizeSong(rawSong);
+    } catch (err) {
+      console.warn(`getSongById direct failed (${id}):`, err);
+    }
   }
 
-  // Fallback to local dev server
-  try {
-    const res = await fetch(`${DEFAULT_PRIMARY}/api/songs/${id}`);
-    if (res.ok) {
-      const json = await res.json();
-      const raw = Array.isArray(json.data) ? json.data[0] : json.data;
-      if (raw) return normalizeSong(raw);
-    }
-  } catch {}
+  const json = await fetchJsonFromRestBackends<any>((b) => b.songByIdPath(id));
+  const raw = Array.isArray(json?.data) ? json.data[0] : json?.data;
+  if (raw) return normalizeSong(raw);
 
   return null;
 }
@@ -307,118 +346,123 @@ export async function getSongSuggestions(songId: string, limit = 10): Promise<No
 
 export async function searchPlaylists(query: string, page = 0, limit = 20): Promise<Playlist[]> {
   if (!query || !query.trim()) return [];
+  const trimmed = query.trim();
 
-  try {
-    const data = await callJioSaavnApi('search.getPlaylistResults', {
-      q: query.trim(),
-      p: String(page),
-      n: String(limit),
-    });
+  if (isNativePlatform()) {
+    try {
+      const data = await callJioSaavnApi('search.getPlaylistResults', {
+        q: trimmed,
+        p: String(page),
+        n: String(limit),
+      });
 
-    const rawList = data?.results || [];
-    return rawList.map((item: any) => {
-      let cover = '/placeholder.png';
-      if (typeof item.image === 'string') {
-        cover = sanitizeUrl(item.image.replace(/150x150|50x50/g, '500x500'));
+      const rawList = data?.results || [];
+      if (rawList.length > 0) {
+        return rawList.map((item: any) => {
+          let cover = '/placeholder.png';
+          if (typeof item.image === 'string') {
+            cover = sanitizeUrl(item.image.replace(/150x150|50x50/g, '500x500'));
+          }
+
+          return {
+            id: String(item.id),
+            name: decodeHtmlEntities(item.title || item.name || 'Untitled Playlist'),
+            description: `${item.more_info?.song_count || item.numsongs || 0} Songs • ${
+              item.more_info?.language ? item.more_info.language.toUpperCase() : 'Playlist'
+            }`,
+            coverImage: cover,
+            createdAt: Date.now(),
+            songIds: [],
+            songs: [],
+          };
+        });
       }
-
-      return {
-        id: String(item.id),
-        name: decodeHtmlEntities(item.title || item.name || 'Untitled Playlist'),
-        description: `${item.more_info?.song_count || item.numsongs || 0} Songs • ${
-          item.more_info?.language ? item.more_info.language.toUpperCase() : 'Playlist'
-        }`,
-        coverImage: cover,
-        createdAt: Date.now(),
-        songIds: [],
-        songs: [],
-      };
-    });
-  } catch (err) {
-    console.warn('searchPlaylists direct failed:', err);
+    } catch (err) {
+      console.warn('searchPlaylists direct failed:', err);
+    }
   }
 
-  // Fallback to local backend
-  try {
-    const res = await fetch(
-      `${DEFAULT_PRIMARY}/api/search/playlists?query=${encodeURIComponent(query.trim())}&page=${page}&limit=${limit}`
-    );
-    if (res.ok) {
-      const json = await res.json();
-      const rawList = json.data?.results || [];
-      return rawList.map((item: any) => ({
-        id: String(item.id),
-        name: decodeHtmlEntities(item.name || item.title || 'Untitled Playlist'),
-        description: `${item.songCount || 0} Songs • Playlist`,
-        coverImage: sanitizeUrl(item.image?.[item.image.length - 1]?.url || '/placeholder.png'),
-        createdAt: Date.now(),
-        songIds: [],
-        songs: [],
-      }));
-    }
-  } catch {}
-
-  return [];
+  const json = await fetchJsonFromRestBackends<any>(
+    () => `/search/playlists?query=${encodeURIComponent(trimmed)}&page=${page}&limit=${limit}`
+  );
+  const rawList = json?.data?.results || [];
+  return rawList.map((item: any) => {
+    const img = Array.isArray(item.image)
+      ? item.image[item.image.length - 1]?.url || item.image[item.image.length - 1]?.link
+      : item.image;
+    return {
+      id: String(item.id),
+      name: decodeHtmlEntities(item.name || item.title || 'Untitled Playlist'),
+      description: `${item.songCount || 0} Songs • Playlist`,
+      coverImage: sanitizeUrl(img || '/placeholder.png'),
+      createdAt: Date.now(),
+      songIds: [],
+      songs: [],
+    };
+  });
 }
 
 export async function getOnlinePlaylistById(id: string, limit = 50): Promise<Playlist | null> {
   if (!id) return null;
 
-  try {
-    const data = await callJioSaavnApi('playlist.getDetails', {
-      listid: id,
-      n: String(limit),
-      p: '1',
-    });
+  if (isNativePlatform()) {
+    try {
+      const data = await callJioSaavnApi('playlist.getDetails', {
+        listid: id,
+        n: String(limit),
+        p: '1',
+      });
 
-    if (data) {
-      const rawSongs = Array.isArray(data.list) ? data.list : (Array.isArray(data.songs) ? data.songs : []);
-      const normalizedSongs = rawSongs.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
+      if (data) {
+        const rawSongs = Array.isArray(data.list) ? data.list : (Array.isArray(data.songs) ? data.songs : []);
+        const normalizedSongs = rawSongs.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
 
-      let cover = '/placeholder.png';
-      if (typeof data.image === 'string') {
-        cover = sanitizeUrl(data.image.replace(/150x150|50x50/g, '500x500'));
-      } else if (normalizedSongs[0]?.image) {
-        cover = normalizedSongs[0].image;
+        if (normalizedSongs.length > 0) {
+          let cover = '/placeholder.png';
+          if (typeof data.image === 'string') {
+            cover = sanitizeUrl(data.image.replace(/150x150|50x50/g, '500x500'));
+          } else if (normalizedSongs[0]?.image) {
+            cover = normalizedSongs[0].image;
+          }
+
+          return {
+            id: String(data.id),
+            name: decodeHtmlEntities(data.title || data.name || 'Untitled Playlist'),
+            description: decodeHtmlEntities(
+              data.header_desc || data.description || `${normalizedSongs.length} Songs • Curated Playlist`
+            ),
+            coverImage: cover,
+            createdAt: Date.now(),
+            songIds: normalizedSongs.map((s: NormalizedSong) => s.id),
+            songs: normalizedSongs,
+          };
+        }
       }
-
-      return {
-        id: String(data.id),
-        name: decodeHtmlEntities(data.title || data.name || 'Untitled Playlist'),
-        description: decodeHtmlEntities(
-          data.header_desc || data.description || `${normalizedSongs.length} Songs • Curated Playlist`
-        ),
-        coverImage: cover,
-        createdAt: Date.now(),
-        songIds: normalizedSongs.map((s: NormalizedSong) => s.id),
-        songs: normalizedSongs,
-      };
+    } catch (err) {
+      console.warn(`getOnlinePlaylistById direct failed (${id}):`, err);
     }
-  } catch (err) {
-    console.warn(`getOnlinePlaylistById direct failed (${id}):`, err);
   }
 
-  // Fallback to local backend
-  try {
-    const res = await fetch(`${DEFAULT_PRIMARY}/api/playlists?id=${id}&limit=${limit}`);
-    if (res.ok) {
-      const json = await res.json();
-      const data = json.data;
-      if (data) {
-        const rawSongs = Array.isArray(data.songs) ? data.songs : [];
-        const normalizedSongs = rawSongs.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
-        return {
-          id: String(data.id),
-          name: decodeHtmlEntities(data.name || 'Untitled Playlist'),
-          description: decodeHtmlEntities(data.description || `${normalizedSongs.length} Songs`),
-          coverImage: data.image?.[data.image.length - 1]?.url || normalizedSongs[0]?.image || '/placeholder.png',
-          createdAt: Date.now(),
-          songIds: normalizedSongs.map((s: NormalizedSong) => s.id),
-          songs: normalizedSongs,
-        };
-      }
-    }
-  } catch {}
+  const json = await fetchJsonFromRestBackends<any>(
+    () => `/playlists?id=${encodeURIComponent(id)}&limit=${limit}`
+  );
+  const data = json?.data;
+  if (data) {
+    const rawSongs = Array.isArray(data.songs) ? data.songs : [];
+    const normalizedSongs = rawSongs.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
+    const img = Array.isArray(data.image)
+      ? data.image[data.image.length - 1]?.url || data.image[data.image.length - 1]?.link
+      : data.image;
+    return {
+      id: String(data.id),
+      name: decodeHtmlEntities(data.name || data.title || 'Untitled Playlist'),
+      description: decodeHtmlEntities(data.description || `${normalizedSongs.length} Songs`),
+      coverImage: sanitizeUrl(img) || normalizedSongs[0]?.image || '/placeholder.png',
+      createdAt: Date.now(),
+      songIds: normalizedSongs.map((s: NormalizedSong) => s.id),
+      songs: normalizedSongs,
+    };
+  }
 
   return null;
 }
@@ -547,17 +591,24 @@ export async function resolveSpotifyLink(url: string): Promise<SpotifyResolveRes
     console.warn('On-device Spotify resolve failed, trying local dev backend:', err);
   }
 
-  // Last resort for browser development: a local resolver service
-  try {
-    const res = await fetch(`${DEFAULT_PRIMARY}/api/spotify/resolve?url=${encodeURIComponent(url.trim())}`);
-    return await res.json();
-  } catch (err: unknown) {
-    const error = err as Error;
-    return {
-      success: false,
-      message: error.message || 'Could not reach Spotify. Check your connection and try again.',
-    };
+  // Last resort for browser development: a local resolver service if configured
+  if (process.env.NEXT_PUBLIC_API_BASE_URL) {
+    try {
+      const base = process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, '');
+      const res = await fetch(`${base}/api/spotify/resolve?url=${encodeURIComponent(url.trim())}`);
+      return await res.json();
+    } catch (err: unknown) {
+      const error = err as Error;
+      return {
+        success: false,
+        message: error.message || 'Could not reach Spotify. Check your connection and try again.',
+      };
+    }
   }
+  return {
+    success: false,
+    message: 'Could not reach Spotify. Check your connection and try again.',
+  };
 }
 
 function matchTokens(s: string): string[] {

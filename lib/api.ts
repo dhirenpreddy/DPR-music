@@ -2,52 +2,88 @@ import forge from 'node-forge';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { NormalizedSong, QualityStream, Playlist } from './types';
 
-// Public CORS-enabled JioSaavn REST APIs for web browsers (and fallback for native)
+// Public CORS-enabled & same-origin JioSaavn REST APIs for web browsers (and fallback for native)
 interface RestApiBackend {
   baseUrl: string;
   songByIdPath: (id: string) => string;
 }
 
-const WEB_API_BACKENDS: RestApiBackend[] = [
-  ...(process.env.NEXT_PUBLIC_API_BASE_URL
-    ? [
-        {
-          baseUrl: `${process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, '')}/api`,
-          songByIdPath: (id: string) => `/songs/${id}`,
-        },
-      ]
-    : []),
-  {
-    baseUrl: 'https://saavn.sumit.co/api',
-    songByIdPath: (id: string) => `/songs/${id}`,
-  },
-  {
-    baseUrl: 'https://jiosaavn-api-privatecvc2.vercel.app',
-    songByIdPath: (id: string) => `/songs?id=${encodeURIComponent(id)}`,
-  },
-];
-
 function isNativePlatform(): boolean {
   return typeof window !== 'undefined' && Capacitor.isNativePlatform();
 }
 
+function getWebApiBackends(): RestApiBackend[] {
+  const backends: RestApiBackend[] = [];
+  const isBrowser = typeof window !== 'undefined';
+  const hostname = isBrowser ? window.location.hostname : '';
+  const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';
+  const isHttpWebOrigin =
+    isBrowser &&
+    !isNativePlatform() &&
+    (window.location.protocol === 'https:' || window.location.protocol === 'http:') &&
+    !isLocalHost;
+
+  // Same-origin Vercel rewrites first on deployed web (zero CORS, immune to 3rd-party blockers)
+  if (isHttpWebOrigin) {
+    backends.push(
+      {
+        baseUrl: '/saavn-api',
+        songByIdPath: (id: string) => `/songs/${id}`,
+      },
+      {
+        baseUrl: '/saavn-mirror',
+        songByIdPath: (id: string) => `/songs?id=${encodeURIComponent(id)}`,
+      }
+    );
+  }
+
+  // Direct CORS-enabled REST backends (work from localhost, deployed web, and native fallback)
+  backends.push(
+    {
+      baseUrl: 'https://saavn.sumit.co/api',
+      songByIdPath: (id: string) => `/songs/${id}`,
+    },
+    {
+      baseUrl: 'https://jiosaavn-api-privatecvc2.vercel.app',
+      songByIdPath: (id: string) => `/songs?id=${encodeURIComponent(id)}`,
+    }
+  );
+
+  // Optional custom backend (skip localhost when deployed on a public origin)
+  const customBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  if (customBase && (isLocalHost || !customBase.includes('localhost'))) {
+    backends.push({
+      baseUrl: `${customBase.replace(/\/+$/, '')}/api`,
+      songByIdPath: (id: string) => `/songs/${id}`,
+    });
+  }
+
+  return backends;
+}
+
 async function fetchJsonFromRestBackends<T>(
-  buildPath: (backend: RestApiBackend) => string
+  buildPath: (backend: RestApiBackend) => string,
+  timeoutMs = 6000
 ): Promise<T | null> {
-  for (const backend of WEB_API_BACKENDS) {
+  const backends = getWebApiBackends();
+  for (const backend of backends) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const url = `${backend.baseUrl}${buildPath(backend)}`;
-      const res = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-      });
+      // Keep simple GET with no custom headers so cross-origin requests avoid CORS preflight
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
       if (!res.ok) continue;
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType && !contentType.includes('json')) continue;
       const json = await res.json();
       if (json && (json.success || json.status === 'SUCCESS' || json.data)) {
         return json as T;
       }
     } catch {
       // Try next backend
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   return null;
@@ -277,16 +313,17 @@ async function callJioSaavnApi(callName: string, params: Record<string, string>)
 
 // ---------------- PUBLIC API CLIENT ----------------
 
-export async function searchSongs(query: string, page = 0, limit = 30): Promise<NormalizedSong[]> {
+export async function searchSongs(query: string, page = 1, limit = 30): Promise<NormalizedSong[]> {
   if (!query || !query.trim()) return [];
   const trimmed = query.trim();
+  const safePage = page <= 0 ? 1 : page;
 
   // On Android native APK, try direct JioSaavn API via CapacitorHttp first
   if (isNativePlatform()) {
     try {
       const data = await callJioSaavnApi('search.getResults', {
         q: trimmed,
-        p: String(page),
+        p: String(safePage),
         n: String(limit),
       });
 
@@ -298,9 +335,9 @@ export async function searchSongs(query: string, page = 0, limit = 30): Promise<
     }
   }
 
-  // Web browsers & fallback: query CORS-enabled JioSaavn REST APIs
+  // Web browsers & fallback: query same-origin / CORS-enabled JioSaavn REST APIs
   const json = await fetchJsonFromRestBackends<any>(
-    () => `/search/songs?query=${encodeURIComponent(trimmed)}&page=${page}&limit=${limit}`
+    () => `/search/songs?query=${encodeURIComponent(trimmed)}&page=${safePage}&limit=${limit}`
   );
   const rawList = json?.data?.results || [];
   return rawList.map(normalizeSong).filter((s: NormalizedSong) => !!s.url);
@@ -344,15 +381,16 @@ export async function getSongSuggestions(songId: string, limit = 10): Promise<No
   return [];
 }
 
-export async function searchPlaylists(query: string, page = 0, limit = 20): Promise<Playlist[]> {
+export async function searchPlaylists(query: string, page = 1, limit = 20): Promise<Playlist[]> {
   if (!query || !query.trim()) return [];
   const trimmed = query.trim();
+  const safePage = page <= 0 ? 1 : page;
 
   if (isNativePlatform()) {
     try {
       const data = await callJioSaavnApi('search.getPlaylistResults', {
         q: trimmed,
-        p: String(page),
+        p: String(safePage),
         n: String(limit),
       });
 
@@ -383,7 +421,7 @@ export async function searchPlaylists(query: string, page = 0, limit = 20): Prom
   }
 
   const json = await fetchJsonFromRestBackends<any>(
-    () => `/search/playlists?query=${encodeURIComponent(trimmed)}&page=${page}&limit=${limit}`
+    () => `/search/playlists?query=${encodeURIComponent(trimmed)}&page=${safePage}&limit=${limit}`
   );
   const rawList = json?.data?.results || [];
   return rawList.map((item: any) => {

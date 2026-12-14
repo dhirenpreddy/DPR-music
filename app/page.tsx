@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import Player from './components/Player';
 import SongCard from './components/SongCard';
@@ -83,6 +83,10 @@ export default function HomeScreenPage() {
   const [activeFilter, setActiveFilter] = useState('All');
   const [tracks, setTracks] = useState<NormalizedSong[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [homePage, setHomePage] = useState(2);
+  const [hasMoreTracks, setHasMoreTracks] = useState(true);
+  const homeRequestIdRef = useRef(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchedPlaylists, setSearchedPlaylists] = useState<Playlist[]>([]);
   const [searchTab, setSearchTab] = useState<'all' | 'playlists' | 'songs'>('all');
@@ -228,8 +232,28 @@ export default function HomeScreenPage() {
     });
   };
 
-  // Fetch songs based on current view/filter
+  const getFilterQuery = (filter: string): string => {
+    if (filter === 'Kannada') return 'kannada top hits';
+    if (filter === 'Telugu') return 'telugu top hits';
+    if (filter === 'Hindi') return 'hindi top hits';
+    if (filter === 'English') return 'english top hits';
+    if (filter === 'Punjabi') return 'punjabi top hits';
+    if (filter === 'Made For You') return 'super hits';
+    return 'top hits';
+  };
+
+  const dedupeSongs = (list: NormalizedSong[]): NormalizedSong[] => {
+    const seen = new Set<string>();
+    return list.filter((s) => {
+      if (!s.id || seen.has(s.id)) return false;
+      seen.add(s.id);
+      return true;
+    });
+  };
+
+  // Fetch songs based on current view/filter (loads 2 pages up front for rich catalog coverage)
   const loadHomeMusic = useCallback(async (filter: string) => {
+    const requestId = ++homeRequestIdRef.current;
     let hasCached = false;
     // Check cached tracks first for instant rendering
     if (typeof window !== 'undefined') {
@@ -249,31 +273,61 @@ export default function HomeScreenPage() {
       setTracks([]);
     }
     setIsLoading(true);
-    let query = 'top hits';
-
-    if (filter === 'Kannada') query = 'kannada top hits';
-    else if (filter === 'Telugu') query = 'telugu top hits';
-    else if (filter === 'Hindi') query = 'hindi top hits';
-    else if (filter === 'English') query = 'english top hits';
-    else if (filter === 'Punjabi') query = 'punjabi top hits';
-    else if (filter === 'Made For You') query = 'super hits';
+    setHomePage(2);
+    setHasMoreTracks(true);
+    const query = getFilterQuery(filter);
 
     try {
-      const results = await searchSongs(query, 0, 30);
-      if (results && results.length > 0) {
-        setTracks(results);
+      const [page1, page2] = await Promise.all([
+        searchSongs(query, 1, 40),
+        searchSongs(query, 2, 40),
+      ]);
+      if (requestId !== homeRequestIdRef.current) return;
+
+      const combined = dedupeSongs([...page1, ...page2]);
+      if (combined.length > 0) {
+        setTracks(combined);
+        setHasMoreTracks(page2.length > 0);
         if (typeof window !== 'undefined') {
           try {
-            localStorage.setItem(`dpr_cached_tracks_${filter}`, JSON.stringify(results));
+            localStorage.setItem(`dpr_cached_tracks_${filter}`, JSON.stringify(combined));
           } catch {}
         }
       }
     } catch (err) {
       console.error('Fetch failed:', err);
     } finally {
-      setIsLoading(false);
+      if (requestId === homeRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
+
+  const handleLoadMoreTracks = async () => {
+    if (isLoadingMore || !hasMoreTracks) return;
+    const nextPage = homePage + 1;
+    const query = getFilterQuery(activeFilter);
+    setIsLoadingMore(true);
+    try {
+      const more = await searchSongs(query, nextPage, 40);
+      if (more.length === 0) {
+        setHasMoreTracks(false);
+      } else {
+        setTracks((prev) => {
+          const merged = dedupeSongs([...prev, ...more]);
+          if (merged.length === prev.length) {
+            setHasMoreTracks(false);
+          }
+          return merged;
+        });
+        setHomePage(nextPage);
+      }
+    } catch (err) {
+      console.error('Load more failed:', err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
 
   // Initial load
   useEffect(() => {
@@ -730,17 +784,30 @@ export default function HomeScreenPage() {
                         ))}
                       </div>
                     ) : tracks.length > 0 ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                        {tracks.map((track) => (
-                          <SongCard
-                            key={track.id}
-                            track={track}
-                            isLiked={!!likedSongIds[track.id]}
-                            onLike={() => toggleLike(track)}
-                            onAddToPlaylist={() => setSelectedSongForPlaylist(track)}
-                            allTracks={tracks}
-                          />
-                        ))}
+                      <div className="space-y-5">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+                          {tracks.map((track) => (
+                            <SongCard
+                              key={track.id}
+                              track={track}
+                              isLiked={!!likedSongIds[track.id]}
+                              onLike={() => toggleLike(track)}
+                              onAddToPlaylist={() => setSelectedSongForPlaylist(track)}
+                              allTracks={tracks}
+                            />
+                          ))}
+                        </div>
+                        {hasMoreTracks && (
+                          <div className="flex justify-center pt-1">
+                            <button
+                              onClick={handleLoadMoreTracks}
+                              disabled={isLoadingMore}
+                              className="px-6 py-2.5 rounded-full glass-pill text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50 transition"
+                            >
+                              {isLoadingMore ? 'Loading more songs...' : 'Load More Songs'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="rounded-3xl bg-[#14142b]/60 border border-white/5 p-8 text-center space-y-3">

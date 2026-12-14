@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/saavn-api/:path*",
+      "destination": "https://saavn.sumit.co/api/:path*"
+    },
+    {
+      "source": "/saavn-mirror/:path*",
+      "destination": "https://jiosaavn-api-privatecvc2.vercel.app/:path*"
+    }
+  ]
+}
